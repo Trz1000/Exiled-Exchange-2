@@ -1,0 +1,125 @@
+name: Sync Upstream Exiled Exchange 2
+
+on:
+  schedule:
+    # Twice daily (06:00 and 18:00 UTC)
+    - cron: '0 6,18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.rebase.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: custom
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Fetch upstream and mirror master
+        id: fetch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/Kvan7/Exiled-Exchange-2.git
+          git fetch upstream master
+          git fetch origin master
+
+          UPSTREAM_SHA="$(git rev-parse upstream/master)"
+          ORIGIN_MASTER_SHA="$(git rev-parse origin/master)"
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+
+          if [ "$UPSTREAM_SHA" != "$ORIGIN_MASTER_SHA" ]; then
+            echo "Fast-forwarding origin/master to upstream/master (${UPSTREAM_SHA})"
+            git push origin "upstream/master:refs/heads/master"
+          fi
+
+          if git merge-base --is-ancestor upstream/master HEAD; then
+            echo "custom is already up to date with upstream/master."
+            echo "needs_rebase=false" >> "$GITHUB_OUTPUT"
+          else
+            OLD_BASE="$(git merge-base upstream/master HEAD)"
+            echo "old_base=${OLD_BASE}" >> "$GITHUB_OUTPUT"
+            echo "needs_rebase=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Rebase custom onto upstream/master and validate
+        id: rebase
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPSTREAM_SHA: ${{ steps.fetch.outputs.upstream_sha }}
+          OLD_BASE: ${{ steps.fetch.outputs.old_base }}
+        run: |
+          if [ "${{ steps.fetch.outputs.needs_rebase }}" != "true" ]; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          open_or_update_issue() {
+            local title="$1"
+            local body="$2"
+            local existing
+            existing="$(gh issue list --state open --search "in:title \"${title}\"" --json number --jq '.[0].number // empty')"
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "$body"
+            else
+              gh issue create --title "$title" --body "$body"
+            fi
+          }
+
+          if ! git rebase upstream/master; then
+            CONFLICTS="$(git diff --name-only --diff-filter=U || true)"
+            git rebase --abort || true
+            BODY="$(printf 'Automatic rebase of `custom` onto `Kvan7/Exiled-Exchange-2:master` (`%s`) hit merge conflicts.\n\nConflicting files:\n```\n%s\n```\n\n`custom` was left untouched. Resolve locally with:\n```powershell\ngit fetch upstream\ngit checkout custom\ngit rebase upstream/master\ngit push --force-with-lease origin custom\n```' "$UPSTREAM_SHA" "$CONFLICTS")"
+            open_or_update_issue "[Auto-Sync] Conflict rebasing custom onto upstream/master" "$BODY"
+            exit 1
+          fi
+
+          echo "Rebase succeeded; running typecheck, lint, and tests..."
+          if ! (
+            cd renderer && npm ci && npm run check-types && npm run lint && npm run test -- --run &&
+            cd ../main && npm ci && npm run check-types
+          ); then
+            BODY="$(printf 'Automatic rebase of `custom` onto `Kvan7/Exiled-Exchange-2:master` (`%s`) succeeded without git conflicts, but validation (typecheck/lint/tests) failed.\n\n`custom` was NOT pushed. Inspect the workflow run logs for details.' "$UPSTREAM_SHA")"
+            open_or_update_issue "[Auto-Sync] Validation failed after rebasing custom" "$BODY"
+            exit 1
+          fi
+
+          git push --force-with-lease origin HEAD:custom
+
+          # Close any previously opened conflict issue
+          for num in $(gh issue list --state open --search 'in:title "[Auto-Sync]"' --json number --jq '.[].number'); do
+            gh issue close "$num" --comment "Resolved automatically: \`custom\` is now synced onto upstream \`${UPSTREAM_SHA}\`."
+          done
+
+          APP_DIFF="$(git diff --name-only "$OLD_BASE" "$UPSTREAM_SHA" -- main/ renderer/ || true)"
+          if [ -n "$APP_DIFF" ]; then
+            echo "App files changed upstream; triggering Windows release."
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only non-app files changed upstream; skipping release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: sync
+    if: needs.sync.outputs.should_release == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/fork-release.yml

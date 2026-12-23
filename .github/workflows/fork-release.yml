@@ -1,0 +1,153 @@
+name: Fork Windows Release
+
+on:
+  push:
+    branches:
+      - 'custom'
+    paths-ignore:
+      - 'docs/**'
+      - 'README.md'
+      - '.github/workflows/sync-upstream.yml'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+jobs:
+  build-renderer:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.version.outputs.skip }}
+      fork_version: ${{ steps.version.outputs.fork_version }}
+      upstream_version: ${{ steps.version.outputs.upstream_version }}
+      sha: ${{ steps.version.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: custom
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Compute fork version
+        id: version
+        shell: bash
+        env:
+          MIN_FORK_REV: ${{ vars.MIN_FORK_REV }}
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
+          UPSTREAM_VERSION="$(node -p "require('./main/package.json').version")"
+          echo "upstream_version=${UPSTREAM_VERSION}" >> "$GITHUB_OUTPUT"
+
+          EXISTING_ON_HEAD="$(git tag --points-at HEAD 'v*-fork.*')"
+          if [ -n "$EXISTING_ON_HEAD" ] && [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "HEAD already tagged as ${EXISTING_ON_HEAD}; skipping duplicate release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          MAX_REV=0
+          while IFS= read -r tag; do
+            rev="${tag##*-fork.}"
+            if [[ "$rev" =~ ^[0-9]+$ ]] && [ "$rev" -gt "$MAX_REV" ]; then
+              MAX_REV="$rev"
+            fi
+          done < <(git tag -l "v${UPSTREAM_VERSION}-fork.*")
+
+          NEXT_REV=$((MAX_REV + 1))
+          if [[ "$MIN_FORK_REV" =~ ^[0-9]+$ ]] && [ "$MIN_FORK_REV" -gt "$NEXT_REV" ]; then
+            NEXT_REV="$MIN_FORK_REV"
+          fi
+          FORK_VERSION="${UPSTREAM_VERSION}-fork.${NEXT_REV}"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "fork_version=${FORK_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Computed fork release version: ${FORK_VERSION} (commit ${SHA})"
+      - name: Install, verify, and build renderer
+        if: steps.version.outputs.skip != 'true'
+        working-directory: ./renderer
+        run: |
+          npm ci
+          npm run check-types
+          npm run lint
+          npm run test -- --run
+          npm run build
+      - name: Upload renderer dist
+        if: steps.version.outputs.skip != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: renderer-dist
+          path: ./renderer/dist
+          retention-days: 1
+
+  package-windows:
+    needs: build-renderer
+    if: needs.build-renderer.outputs.skip != 'true'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.build-renderer.outputs.sha }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: renderer-dist
+          path: ./renderer/dist
+      - name: Stamp fork version into main/package.json
+        shell: pwsh
+        env:
+          FORK_VERSION: ${{ needs.build-renderer.outputs.fork_version }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const p = './main/package.json';
+            const pkg = JSON.parse(fs.readFileSync(p, 'utf8'));
+            pkg.version = process.env.FORK_VERSION;
+            fs.writeFileSync(p, JSON.stringify(pkg, null, 2) + '\n');
+          "
+      - name: Install and build main
+        working-directory: ./main
+        run: |
+          npm ci
+          npm run check-types
+          npm run build
+      - name: Package Windows installer and portable build
+        working-directory: ./main
+        run: npx electron-builder build --config electron-builder-fork.yml --win --publish never
+      - name: Show latest.yml
+        shell: pwsh
+        run: Get-Content .\main\dist\latest.yml
+      - name: Tag and publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORK_VERSION: ${{ needs.build-renderer.outputs.fork_version }}
+          UPSTREAM_VERSION: ${{ needs.build-renderer.outputs.upstream_version }}
+          TARGET_SHA: ${{ needs.build-renderer.outputs.sha }}
+        run: |
+          $tag = "v$env:FORK_VERSION"
+          $setup = ".\main\dist\Exiled-Exchange-2-Setup-$env:FORK_VERSION.exe"
+          $blockmap = "$setup.blockmap"
+          $portable = ".\main\dist\Exiled-Exchange-2-Portable-$env:FORK_VERSION.exe"
+          $latest = ".\main\dist\latest.yml"
+
+          foreach ($f in @($setup, $blockmap, $portable, $latest)) {
+            if (-not (Test-Path $f)) { throw "Missing release artifact: $f" }
+          }
+
+          $notes = "Automated fork build based on upstream Exiled Exchange 2 v$env:UPSTREAM_VERSION.`n`nIncludes custom changes on ``custom`` branch (Runeforged/Runemastered detection & UI, Unique weapon DPS/property filters, Runeforged/Runemastered unique armour defences)."
+
+          gh release create $tag $setup $blockmap $portable $latest `
+            --target $env:TARGET_SHA `
+            --latest `
+            --title "Exiled Exchange 2 $tag" `
+            --notes $notes

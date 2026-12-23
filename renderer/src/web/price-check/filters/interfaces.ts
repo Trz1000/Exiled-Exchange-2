@@ -1,5 +1,6 @@
 import { BaseType } from "@/assets/data";
 import type { ItemInfluence, ItemCategory } from "@/parser";
+import type { RuneforgedTier } from "@/parser/runeforged";
 import type { StatCalculated } from "@/parser/modifiers";
 import type { ParsedItem } from "@/parser/ParsedItem";
 
@@ -55,6 +56,10 @@ export interface ItemFilters {
     disabled: boolean;
   };
   foil?: {
+    disabled: boolean;
+  };
+  runeforged?: {
+    tier: RuneforgedTier;
     disabled: boolean;
   };
   influences?: Array<{

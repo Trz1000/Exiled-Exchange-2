@@ -10,7 +10,11 @@ import {
 } from "@/parser/calc-q20";
 import { Stat, stat, StatBetter } from "@/assets/data";
 import { ARMOUR, WEAPON, ItemCategory } from "@/parser/meta";
-import { ParsedItem } from "@/parser";
+import { ParsedItem, ItemRarity } from "@/parser";
+import {
+  normalizeUniquePropertyFilter,
+  shouldKeepArmourProps,
+} from "../runeforged-rules";
 import { ModifierType, StatRoll, StatSource } from "@/parser/modifiers";
 import {
   FilterTag,
@@ -22,7 +26,7 @@ import {
 } from "../interfaces";
 
 export function filterItemProp(ctx: FiltersCreationContext) {
-  if (ARMOUR.has(ctx.item.category!)) {
+  if (ARMOUR.has(ctx.item.category!) && shouldKeepArmourProps(ctx.item)) {
     armourProps(ctx);
   }
   if (WEAPON.has(ctx.item.category!)) {
@@ -61,6 +65,7 @@ export const ARMOUR_STATS = new Set<string>([
 
 function armourProps(ctx: FiltersCreationContext) {
   const { item } = ctx;
+  const startIdx = ctx.filters.length;
 
   if (item.armourAR) {
     const totalQ20 = propAt20Quality(item.armourAR, QUALITY_STATS.ARMOUR, item);
@@ -143,7 +148,7 @@ function armourProps(ctx: FiltersCreationContext) {
   }
 
   if (item.armourRW) {
-    const runicWard = calcPropBounds(item.armourRW, QUALITY_STATS.WARD, item);
+    const runicWard = propAt20Quality(item.armourRW, QUALITY_STATS.WARD, item);
 
     ctx.filters.push(
       propToFilter(
@@ -159,7 +164,11 @@ function armourProps(ctx: FiltersCreationContext) {
     );
   }
 
-  if (
+  if (item.rarity === ItemRarity.Unique) {
+    for (const filter of ctx.filters.slice(startIdx)) {
+      normalizeUniquePropertyFilter(filter, ctx.searchInRange);
+    }
+  } else if (
     item.armourAR ||
     item.armourEV ||
     item.armourES ||
@@ -185,6 +194,7 @@ export const WEAPON_STATS = new Set<string>([
 
 function weaponProps(ctx: FiltersCreationContext) {
   const { item } = ctx;
+  const startIdx = ctx.filters.length;
 
   const attackSpeed = calcPropBounds(
     item.weaponAS ?? 0,
@@ -432,7 +442,15 @@ function weaponProps(ctx: FiltersCreationContext) {
     );
   }
 
-  if (
+  if (item.rarity === ItemRarity.Unique) {
+    for (const filter of ctx.filters.slice(startIdx)) {
+      normalizeUniquePropertyFilter(
+        filter,
+        ctx.searchInRange,
+        filter.tradeId[0] === "item.reload_time",
+      );
+    }
+  } else if (
     item.weaponAS ||
     item.weaponCRIT ||
     item.weaponELEMENTAL ||

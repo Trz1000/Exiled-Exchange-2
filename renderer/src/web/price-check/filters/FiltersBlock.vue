@@ -144,6 +144,18 @@
             )
           "
         />
+        <button
+          v-if="filters.runeforged"
+          class="rounded border bg-gray-900 px-2 leading-5"
+          :class="
+            runeforgedActive
+              ? 'border-teal-500 text-teal-200'
+              : 'border-transparent text-gray-500'
+          "
+          @click="toggleRuneforged"
+        >
+          {{ t(`item.${filters.runeforged.tier.toLowerCase()}`) }}
+        </button>
         <filter-btn-logical
           v-if="filters.ultimatumHint"
           :filter="filters.ultimatumHint"
@@ -414,8 +426,29 @@ export default defineComponent({
 
     const { t } = useI18n();
 
+    const runeforgedActive = computed(() => {
+      if (!props.filters.runeforged) return false;
+      return props.item.rarity === ItemRarity.Unique ||
+        !props.filters.searchRelaxed
+        ? !props.filters.runeforged.disabled
+        : props.filters.searchRelaxed.disabled;
+    });
+
+    function toggleRuneforged() {
+      const { filters } = props;
+      if (!filters.runeforged) return;
+      if (props.item.rarity === ItemRarity.Unique) {
+        filters.runeforged.disabled = !filters.runeforged.disabled;
+      } else if (filters.searchRelaxed) {
+        filters.searchRelaxed.disabled = !filters.searchRelaxed.disabled;
+        filters.runeforged.disabled = !filters.searchRelaxed.disabled;
+      }
+    }
+
     return {
       t,
+      runeforgedActive,
+      toggleRuneforged,
       statsVisibility,
       showHidden,
       showFilterSources,

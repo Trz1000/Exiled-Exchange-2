@@ -322,6 +322,8 @@ interface TradeRequest {
           es?: FilterRange;
           // Evasion Rating
           ev?: FilterRange;
+          // Runic Ward
+          ward?: FilterRange;
           // Physical Damage per Second
           pdps?: FilterRange;
           // Augment Slots (still called rune on trade site)
@@ -635,10 +637,14 @@ export function createTradeRequest(
     query.name = nameToQuery(activeSearch.name, filters);
   }
 
-  if (activeSearch.baseTypeTrade) {
-    query.type = nameToQuery(activeSearch.baseTypeTrade, filters);
-  } else if (activeSearch.baseType) {
-    query.type = nameToQuery(activeSearch.baseType, filters);
+  const omitUniqueBaseType =
+    item.rarity === ItemRarity.Unique && Boolean(filters.runeforged?.disabled);
+  if (!omitUniqueBaseType) {
+    if (activeSearch.baseTypeTrade) {
+      query.type = nameToQuery(activeSearch.baseTypeTrade, filters);
+    } else if (activeSearch.baseType) {
+      query.type = nameToQuery(activeSearch.baseType, filters);
+    }
   }
 
   // TYPE FILTERS

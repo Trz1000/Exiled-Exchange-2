@@ -798,11 +798,16 @@ export function finalFilterTweaks(ctx: FiltersCreationContext) {
     item.category === ItemCategory.Relic
   ) {
     const countVisible = ctx.filters.reduce(
-      (cnt, filter) => (filter.hidden ? cnt : cnt + 1),
+      (cnt, filter) =>
+        filter.hidden || filter.tag === FilterTag.Property ? cnt : cnt + 1,
       0,
     );
     if (countVisible <= 3) {
-      enableAllFilters(ctx.filters);
+      for (const filter of ctx.filters) {
+        if (!filter.hidden && filter.tag !== FilterTag.Property) {
+          filter.disabled = false;
+        }
+      }
     }
   }
 }

@@ -1,4 +1,4 @@
-import { itemIsModifiable, ParsedItem } from "./ParsedItem";
+import { itemIsModifiable, ItemRarity, ParsedItem } from "./ParsedItem";
 import { stat } from "@/assets/data";
 import { StatRoll, StatSource, statSourcesTotal } from "./modifiers";
 
@@ -91,6 +91,17 @@ export const OTHER_PSEUDO_STATS: InternalStatGroup = {
   },
 };
 
+export function itemCanIncreaseQuality(item: ParsedItem): boolean {
+  return Boolean(
+    itemIsModifiable(item) ||
+      (item.rarity === ItemRarity.Unique &&
+        !item.isCorrupted &&
+        !item.isMirrored &&
+        !item.isSanctified &&
+        !item.isUnmodifiable),
+  );
+}
+
 export function propAt20Quality(
   total: number,
   statRefs: { flat: string[]; incr: string[] },
@@ -98,7 +109,7 @@ export function propAt20Quality(
 ): { roll: StatRoll; sources: StatSource[] } {
   const { incr, flat, sources } = calcPropBase(statRefs, item);
   const base = calcFlat(total, incr.value, item.quality) - flat.value;
-  const quality = itemIsModifiable(item)
+  const quality = itemCanIncreaseQuality(item)
     ? Math.max(20, item.quality ?? 0)
     : (item.quality ?? 0);
   return {

@@ -1,0 +1,26 @@
+publish:
+  - provider: github
+    owner: Trz1000
+    repo: Exiled-Exchange-2
+    releaseType: release
+productName: "Exiled Exchange 2"
+npmRebuild: false
+files:
+  - "package.json"
+  - from: "dist"
+    to: "."
+    filter: ["main.js", "vision.js"]
+  - from: "../renderer/dist"
+    to: "."
+extraMetadata:
+  main: "main.js"
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  artifactName: "Exiled-Exchange-2-Setup-${version}.${ext}"
+portable:
+  artifactName: "Exiled-Exchange-2-Portable-${version}.${ext}"
+win:
+  target:
+    - "nsis"
+    - "portable"

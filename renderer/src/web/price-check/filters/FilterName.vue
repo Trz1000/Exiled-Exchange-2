@@ -1,14 +1,20 @@
 <template>
   <div class="filter-name">
     <button
-      class="overflow-hidden text-ellipsis rounded border px-2"
+      class="inline-flex min-w-0 items-center overflow-hidden rounded border px-2"
       :class="{
         'border-gray-500': showAsActive,
         'border-gray-900': !showAsActive,
       }"
       @click="toggleAccuracy"
     >
-      {{ label }}
+      <span class="truncate">{{ label }}</span>
+      <span
+        v-if="item.runeforged"
+        class="ml-1.5 shrink-0 rounded bg-teal-900 px-1.5 text-xs text-teal-200"
+      >
+        {{ t(`item.${item.runeforged.toLowerCase()}`) }}
+      </span>
     </button>
     <button v-if="filters.corrupted" class="px-2" @click="toggleCorrupted">
       <span v-if="!filters.corrupted.value" class="text-gray-600">{{
@@ -25,7 +31,7 @@
 <script lang="ts">
 import { defineComponent, PropType, computed } from "vue";
 import { useI18n } from "vue-i18n";
-import type { ParsedItem } from "@/parser";
+import { ItemRarity, type ParsedItem } from "@/parser";
 import type { ItemFilters } from "./interfaces";
 import { CATEGORY_TO_TRADE_ID } from "../trade/pathofexile-trade";
 
@@ -76,6 +82,9 @@ export default defineComponent({
       const { filters } = props;
       if (filters.searchRelaxed) {
         filters.searchRelaxed.disabled = !filters.searchRelaxed.disabled;
+        if (filters.runeforged && props.item.rarity !== ItemRarity.Unique) {
+          filters.runeforged.disabled = !filters.searchRelaxed.disabled;
+        }
       }
     }
 

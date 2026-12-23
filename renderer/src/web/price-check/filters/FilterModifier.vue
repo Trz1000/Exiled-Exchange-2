@@ -156,10 +156,10 @@ import FilterModifierTiers from "./FilterModifierTiers.vue";
 import { AppConfig } from "@/web/Config";
 import {
   ItemCategory,
-  itemIsModifiable,
   ItemRarity,
   ParsedItem,
 } from "@/parser";
+import { itemCanIncreaseQuality } from "@/parser/calc-q20";
 import { FilterTag, StatFilter, INTERNAL_TRADE_IDS } from "./interfaces";
 import SourceInfo from "./SourceInfo.vue";
 import FilterModifierItemIsElemental from "./FilterModifierItemIsElemental.vue";
@@ -219,9 +219,11 @@ export default defineComponent({
           "item.armour",
           "item.evasion_rating",
           "item.energy_shield",
+          "item.runic_ward",
           "item.total_dps",
           "item.physical_dps",
-        ].includes(props.filter.tradeId[0]) && itemIsModifiable(props.item)
+        ].includes(props.filter.tradeId[0]) &&
+        itemCanIncreaseQuality(props.item)
       );
     });
 

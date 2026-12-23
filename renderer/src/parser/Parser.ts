@@ -45,6 +45,11 @@ import { AppConfig } from "@/web/Config";
 import { buildEditorItems, getSavedAugments } from "./augment-builder";
 import { useAugment } from "@/web/price-check/item-editor/augment";
 import { avg, combinations } from "./utils";
+import {
+  detectRuneforgedTier,
+  resolveRuneforgedUniqueInfo,
+  stripRuneforgedPrefix,
+} from "./runeforged";
 
 type SectionParseResult =
   "SECTION_PARSED" | "SECTION_SKIPPED" | "PARSER_SKIPPED";
@@ -131,11 +136,11 @@ const parsers: Array<ParserFn | { virtual: VirtualParserFn }> = [
   parseUnidentified,
   { virtual: parseSuperior },
   { virtual: parseExceptional },
-  { virtual: parseRuneforged },
   parseSynthesised,
   parseCategoryByHelpText,
   { virtual: normalizeName },
   { virtual: findInDatabase },
+  { virtual: parseRuneforged },
   // -----------
   parseItemLevel,
   parseRequirements,
@@ -349,17 +354,7 @@ function findInDatabase(item: ParserState) {
   }
 
   if (info[0].unique) {
-    const uniqueInfo = info.filter(
-      (info) => info.unique!.base === item.baseType,
-    );
-    if (uniqueInfo?.length) {
-      info = uniqueInfo;
-    } else if (item.baseType) {
-      const baseInfo = ITEM_BY_TRANSLATED("ITEM", item.baseType);
-      if (baseInfo?.length) {
-        info = info.filter((info) => info.unique!.base === baseInfo[0].refName);
-      }
-    }
+    info = resolveRuneforgedUniqueInfo(info, item.baseType);
   }
   item.infoVariants = info;
   // choose 1st variant, correct one will be picked at the end of parsing
@@ -372,10 +367,11 @@ function findInDatabase(item: ParserState) {
     if (item.info.craftable) {
       item.category = item.info.craftable.category;
     } else if (item.info.unique) {
-      item.category = ITEM_BY_REF(
-        "ITEM",
-        item.info.unique.base,
-      )![0].craftable!.category;
+      const baseName = item.info.unique.base;
+      item.category =
+        ITEM_BY_REF("ITEM", baseName)?.[0]?.craftable?.category ??
+        ITEM_BY_REF("ITEM", stripRuneforgedPrefix(baseName))?.[0]?.craftable
+          ?.category;
     }
   }
 }
@@ -981,7 +977,7 @@ function parseArmour(section: string[], item: ParsedItem) {
   if (isParsed === "SECTION_PARSED") {
     parseQualityNested(section, item);
   }
-  if (item.rarity === "Unique") {
+  if (item.rarity === ItemRarity.Unique && !item.runeforged) {
     // undo everything
     item.armourAR = undefined;
     item.armourEV = undefined;
@@ -1048,6 +1044,7 @@ function parseWeapon(section: string[], item: ParsedItem) {
           ),
         )
         .reduce((sum, x) => sum + x, 0);
+      item.weaponFIRE = (item.weaponFIRE ?? 0) + fireDamage;
       if (item.weaponELEMENTAL) {
         item.weaponELEMENTAL = fireDamage + item.weaponELEMENTAL;
       } else {
@@ -1068,6 +1065,7 @@ function parseWeapon(section: string[], item: ParsedItem) {
           ),
         )
         .reduce((sum, x) => sum + x, 0);
+      item.weaponCOLD = (item.weaponCOLD ?? 0) + coldDamage;
       if (item.weaponELEMENTAL) {
         item.weaponELEMENTAL = coldDamage + item.weaponELEMENTAL;
       } else {
@@ -1088,6 +1086,7 @@ function parseWeapon(section: string[], item: ParsedItem) {
           ),
         )
         .reduce((sum, x) => sum + x, 0);
+      item.weaponLIGHTNING = (item.weaponLIGHTNING ?? 0) + lightningDamage;
       if (item.weaponELEMENTAL) {
         item.weaponELEMENTAL = lightningDamage + item.weaponELEMENTAL;
       } else {
@@ -1111,19 +1110,6 @@ function parseWeapon(section: string[], item: ParsedItem) {
 
   if (isParsed === "SECTION_PARSED") {
     parseQualityNested(section, item);
-  }
-
-  if (item.rarity === "Unique") {
-    // undo everything
-    item.weaponELEMENTAL = undefined;
-    item.weaponAS = undefined;
-    item.weaponPHYSICAL = undefined;
-    item.weaponCOLD = undefined;
-    item.weaponLIGHTNING = undefined;
-    item.weaponFIRE = undefined;
-    item.weaponCRIT = undefined;
-    item.weaponRELOAD = undefined;
-    item.weaponSPIRIT = undefined;
   }
 
   return isParsed;
@@ -1621,17 +1607,7 @@ function parseExceptional(item: ParserState) {
 
 function parseRuneforged(item: ParserState) {
   performance.mark("parseRuneforged");
-  if (
-    item.rarity === ItemRarity.Normal ||
-    item.rarity === ItemRarity.Magic ||
-    item.rarity === ItemRarity.Rare ||
-    item.rarity === ItemRarity.Unique
-  ) {
-    // NOTE: don't actually use since they different basetype
-    // if (_$REF.ITEM_RUNEFORGED.test(item.name)) {
-    //   item.name = _$REF.ITEM_RUNEFORGED.exec(item.name)![1];
-    // }
-  }
+  item.runeforged = detectRuneforgedTier(item);
 }
 
 function parseCategoryByHelpText(section: string[], item: ParsedItem) {
@@ -1926,7 +1902,12 @@ function transformToLegacyModifiers(item: ParsedItem) {
 }
 
 function applyElementalAdded(item: ParsedItem) {
-  if (item.weaponELEMENTAL && item.rarity !== "Unique") {
+  if (
+    item.weaponELEMENTAL &&
+    item.weaponFIRE == null &&
+    item.weaponCOLD == null &&
+    item.weaponLIGHTNING == null
+  ) {
     const knownRefs = new Set<string>([
       "Adds # to # Lightning Damage",
       "Adds # to # Cold Damage",
@@ -1966,7 +1947,7 @@ function calcBasePercentile(item: ParsedItem) {
   performance.mark("calcBasePercentile");
   // use ref since we have ref from unique.base
   const info = item.info.unique
-    ? ITEM_BY_REF("ITEM", item.info.unique.base)![0].armour
+    ? ITEM_BY_REF("ITEM", item.info.unique.base)?.[0]?.armour
     : item.info.armour;
   if (!info) return;
 

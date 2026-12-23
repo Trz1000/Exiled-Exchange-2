@@ -2,6 +2,7 @@ import type { ModifierType, StatCalculated } from "./modifiers";
 import type { ParsedModifier } from "./advanced-mod-desc";
 import type { AugmentLineData, BaseType } from "@/assets/data";
 import { ItemCategory } from "./meta";
+import type { RuneforgedTier } from "./runeforged";
 
 export enum ItemRarity {
   Normal = "Normal",
@@ -102,6 +103,7 @@ export interface ParsedItem {
   isFractured?: boolean;
   isVeiled?: boolean;
   isFoil?: boolean;
+  runeforged?: RuneforgedTier;
   statsByType: StatCalculated[];
   newMods: ParsedModifier[];
   unknownModifiers: Array<{

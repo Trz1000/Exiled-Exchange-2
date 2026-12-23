@@ -136,10 +136,11 @@ export function createFilters(
   // "endgame" items (map-like items) (also uniques??)
   if (item.category === ItemCategory.Map) {
     if (item.rarity === ItemRarity.Unique && item.info.unique) {
+      const baseItem = ITEM_BY_REF("ITEM", item.info.unique.base)?.[0];
       filters.searchExact = {
         name: item.info.name,
         nameTrade: t(opts, item.info),
-        baseTypeTrade: t(opts, ITEM_BY_REF("ITEM", item.info.unique.base)![0]),
+        baseTypeTrade: baseItem ? t(opts, baseItem) : item.info.unique.base,
       };
     } else {
       filters.searchExact = {
@@ -193,10 +194,11 @@ export function createFilters(
       };
     }
   } else if (item.rarity === ItemRarity.Unique && item.info.unique) {
+    const baseItem = ITEM_BY_REF("ITEM", item.info.unique.base)?.[0];
     filters.searchExact = {
       name: item.info.name,
       nameTrade: t(opts, item.info),
-      baseTypeTrade: t(opts, ITEM_BY_REF("ITEM", item.info.unique.base)![0]),
+      baseTypeTrade: baseItem ? t(opts, baseItem) : item.info.unique.base,
     };
   } else {
     filters.searchExact = {
@@ -224,6 +226,16 @@ export function createFilters(
         disabled,
       };
     }
+  }
+
+  if (item.runeforged) {
+    filters.runeforged = {
+      tier: item.runeforged,
+      disabled:
+        item.rarity === ItemRarity.Unique
+          ? false
+          : Boolean(filters.searchRelaxed && !filters.searchRelaxed.disabled),
+    };
   }
 
   if (item.sentinelCharge != null) {

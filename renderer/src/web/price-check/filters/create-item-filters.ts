@@ -238,6 +238,10 @@ export function createFilters(
     };
   }
 
+  if (item.isMutated) {
+    filters.mutated = { disabled: false };
+  }
+
   if (item.sentinelCharge != null) {
     filters.sentinelCharge = {
       value: item.sentinelCharge,

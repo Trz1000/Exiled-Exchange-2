@@ -1,6 +1,26 @@
 import { BaseType, ITEM_BY_REF, ITEM_BY_TRANSLATED } from "@/assets/data";
+import { ItemRarity, type ParsedItem } from "./ParsedItem";
 
 export type RuneforgedTier = "Runeforged" | "Runemastered";
+
+export function detectIsMutated(
+  item: Pick<ParsedItem, "rarity" | "newMods">,
+): boolean {
+  return (
+    item.rarity === ItemRarity.Unique &&
+    item.newMods.some((mod) => mod.info.generation === "mutated")
+  );
+}
+
+export function clearNonSpecialUniqueArmourProps(item: ParsedItem): void {
+  if (item.rarity === ItemRarity.Unique && !item.runeforged && !item.isMutated) {
+    item.armourAR = undefined;
+    item.armourEV = undefined;
+    item.armourES = undefined;
+    item.armourRW = undefined;
+    item.armourBLOCK = undefined;
+  }
+}
 
 const RUNEFORGED_PREFIX_RE = /^(Runemastered|Runeforged)\s+/;
 

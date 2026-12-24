@@ -370,6 +370,7 @@ interface TradeRequest {
           unidentified_tier?: FilterRange;
           veiled?: FilterBoolean;
           fractured_item?: FilterBoolean;
+          mutated?: FilterBoolean;
         };
       };
       trade_filters?: {
@@ -664,6 +665,14 @@ export function createTradeRequest(
       query.filters,
       "type_filters.filters.rarity.option",
       filters.rarity.disabled ? "nonunique" : filters.rarity.value,
+    );
+  }
+
+  if (filters.mutated && !filters.mutated.disabled) {
+    propSet(
+      query.filters,
+      "misc_filters.filters.mutated.option",
+      String(true),
     );
   }
 

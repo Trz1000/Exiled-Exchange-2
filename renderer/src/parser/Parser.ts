@@ -46,6 +46,8 @@ import { buildEditorItems, getSavedAugments } from "./augment-builder";
 import { useAugment } from "@/web/price-check/item-editor/augment";
 import { avg, combinations } from "./utils";
 import {
+  clearNonSpecialUniqueArmourProps,
+  detectIsMutated,
   detectRuneforgedTier,
   resolveRuneforgedUniqueInfo,
   stripRuneforgedPrefix,
@@ -182,6 +184,7 @@ const parsers: Array<ParserFn | { virtual: VirtualParserFn }> = [
   parseModifiers, // explicit
   { virtual: transformToLegacyModifiers },
   { virtual: parseFractured },
+  { virtual: parseMutated },
   { virtual: parseBlightedMap },
   { virtual: applyAugmentSockets },
   { virtual: applyElementalAdded },
@@ -485,6 +488,14 @@ function parseFractured(item: ParserState) {
   if (item.newMods.some((mod) => mod.info.type === ModifierType.Fractured)) {
     item.isFractured = true;
   }
+}
+
+function parseMutated(item: ParserState) {
+  performance.mark("parseMutated");
+  if (detectIsMutated(item)) {
+    item.isMutated = true;
+  }
+  clearNonSpecialUniqueArmourProps(item);
 }
 
 function pickCorrectVariant(item: ParserState) {
@@ -976,14 +987,6 @@ function parseArmour(section: string[], item: ParsedItem) {
 
   if (isParsed === "SECTION_PARSED") {
     parseQualityNested(section, item);
-  }
-  if (item.rarity === ItemRarity.Unique && !item.runeforged) {
-    // undo everything
-    item.armourAR = undefined;
-    item.armourEV = undefined;
-    item.armourES = undefined;
-    item.armourRW = undefined; // ? maybe not ?
-    item.armourBLOCK = undefined;
   }
 
   return isParsed;

@@ -104,6 +104,7 @@ export interface ParsedItem {
   isVeiled?: boolean;
   isFoil?: boolean;
   runeforged?: RuneforgedTier;
+  isMutated?: boolean;
   statsByType: StatCalculated[];
   newMods: ParsedModifier[];
   unknownModifiers: Array<{

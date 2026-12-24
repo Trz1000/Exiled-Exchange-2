@@ -156,6 +156,18 @@
         >
           {{ t(`item.${filters.runeforged.tier.toLowerCase()}`) }}
         </button>
+        <button
+          v-if="filters.mutated"
+          class="rounded border bg-gray-900 px-2 leading-5"
+          :class="
+            !filters.mutated.disabled
+              ? 'border-rose-500 text-yellow-100'
+              : 'border-transparent text-gray-500'
+          "
+          @click="filters.mutated.disabled = !filters.mutated.disabled"
+        >
+          {{ t("item.mutated") }}
+        </button>
         <filter-btn-logical
           v-if="filters.ultimatumHint"
           :filter="filters.ultimatumHint"

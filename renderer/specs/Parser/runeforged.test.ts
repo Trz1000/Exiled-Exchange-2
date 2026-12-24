@@ -3,7 +3,7 @@ import { init } from "@/assets/data";
 import { ItemRarity, parseClipboard } from "@/parser";
 import { createFilters } from "@/web/price-check/filters/create-item-filters";
 import { initUiModFilters } from "@/web/price-check/filters/create-stat-filters";
-import { INTERNAL_TRADE_IDS } from "@/web/price-check/filters/interfaces";
+import { FilterTag, INTERNAL_TRADE_IDS } from "@/web/price-check/filters/interfaces";
 import { createTradeRequest } from "@/web/price-check/trade/pathofexile-trade";
 import { createTestCreateOptions } from "@specs/helper";
 import { setupTests } from "@specs/vitest.setup";
@@ -148,6 +148,51 @@ Support
 Level: 1
 --------
 Requires: Level 1`;
+
+const MUTATED_THE_COVENANT = `Item Class: Body Armours
+Rarity: Unique
+The Covenant
+Altar Robe
+--------
+Quality: +20% (augmented)
+Energy Shield: 247 (augmented)
+--------
+Requires: Level 49, 108 Int
+--------
+Item Level: 75
+--------
+{ Unique Modifier — Defences }
+117(100-150)% increased Energy Shield
+{ Unique Modifier — Life }
++115(100-120) to maximum Life
+{ Vaal Unique Modifier — Life }
+Regenerate 2.07(2-3)% of maximum Life per second
+--------
+Corrupted`;
+
+const MUTATED_SAITHAS_SPEAR = `Item Class: Spears
+Rarity: Unique
+Saitha's Spear
+Barbed Spear
+--------
+Quality: +20% (augmented)
+Physical Damage: 50-79 (augmented)
+Fire Damage: 38-53 (augmented)
+Critical Hit Chance: 6.00%
+Attacks per Second: 1.50
+--------
+Requires: Level 45, 76 Dex
+--------
+Item Level: 75
+--------
+{ Unique Modifier — Damage, Physical, Attack }
+Adds 22(18-24) to 28(25-32) Physical Damage
+{ Unique Modifier — Damage, Elemental, Fire, Attack }
+Adds 38(30-40) to 53(45-60) Fire Damage
+{ Vaal Unique Modifier }
+49(40-50)% chance to inflict Exposure on Hit
+--------
+Corrupted`;
 
 describe("Runeforged/Runemastered and Unique property filters", () => {
   beforeEach(async () => {
@@ -322,13 +367,98 @@ describe("Runeforged/Runemastered and Unique property filters", () => {
   it("clears armour stats and emits no armour property filters for non-Runeforged Unique armour", () => {
     const item = parseClipboard(STANDARD_ETERNAL_SPARK)._unsafeUnwrap();
     expect(item.runeforged).toBeUndefined();
+    expect(item.isMutated).toBeUndefined();
     expect(item.armourES).toBeUndefined();
 
     const opts = createTestCreateOptions();
+    expect(createFilters(item, opts).mutated).toBeUndefined();
     const statFilters = initUiModFilters(item, opts);
     expect(
       statFilters.some((f) => f.tradeId[0] === "item.energy_shield"),
     ).toBe(false);
+  });
+
+  it("parses and builds filters for Mutated / Cultivated Unique armour", () => {
+    const item = parseClipboard(MUTATED_THE_COVENANT)._unsafeUnwrap();
+    expect(item.isMutated).toBe(true);
+    expect(item.armourES).toBe(247);
+
+    const opts = createTestCreateOptions();
+    const itemFilters = createFilters(item, opts);
+    expect(itemFilters.mutated).toEqual({ disabled: false });
+
+    const statFilters = initUiModFilters(item, opts);
+    const es = statFilters.find((f) => f.tradeId[0] === "item.energy_shield");
+    expect(es).toBeDefined();
+    expect(es!.disabled).toBe(true);
+    expect(es!.hidden).toBeUndefined();
+    expect(es!.roll?.value).toBe(247);
+    expect(es!.roll?.min).toBe(222);
+    expect(es!.roll?.bounds).toBeUndefined();
+
+    expect(
+      statFilters.some((f) => f.statRef === "#% increased Energy Shield"),
+    ).toBe(true);
+    expect(statFilters.some((f) => f.statRef === "# to maximum Life")).toBe(
+      true,
+    );
+
+    const mutatedMod = statFilters.find(
+      (f) => f.statRef === "Regenerate #% of maximum Life per second",
+    );
+    expect(mutatedMod).toBeDefined();
+    expect(mutatedMod!.tag).toBe(FilterTag.Mutated);
+
+    es!.disabled = false;
+    const reqDefault = createTradeRequest(itemFilters, statFilters, item);
+    expect(reqDefault.query.filters.misc_filters?.filters.mutated?.option).toBe(
+      "true",
+    );
+    expect(reqDefault.query.filters.equipment_filters?.filters.es?.min).toBe(
+      222,
+    );
+
+    itemFilters.mutated!.disabled = true;
+    const reqWithoutMutated = createTradeRequest(itemFilters, statFilters, item);
+    expect(
+      reqWithoutMutated.query.filters.misc_filters?.filters.mutated,
+    ).toBeUndefined();
+  });
+
+  it("parses and builds filters for Mutated / Cultivated Unique weapon", () => {
+    const item = parseClipboard(MUTATED_SAITHAS_SPEAR)._unsafeUnwrap();
+    expect(item.isMutated).toBe(true);
+    expect(item.weaponPHYSICAL).toBe(64.5);
+    expect(item.weaponFIRE).toBe(45.5);
+    expect(item.weaponELEMENTAL).toBe(45.5);
+
+    const opts = createTestCreateOptions();
+    const itemFilters = createFilters(item, opts);
+    expect(itemFilters.mutated).toEqual({ disabled: false });
+
+    const statFilters = initUiModFilters(item, opts);
+    for (const id of [
+      "item.total_dps",
+      "item.physical_dps",
+      "item.elemental_dps",
+      "item.aps",
+      "item.crit",
+    ]) {
+      const filter = statFilters.find((f) => f.tradeId[0] === id);
+      expect(filter, `missing filter ${id}`).toBeDefined();
+      expect(filter!.disabled).toBe(true);
+      expect(filter!.hidden).toBeUndefined();
+    }
+
+    const edps = statFilters.find((f) => f.tradeId[0] === "item.elemental_dps");
+    expect(
+      edps!.additionalInfo?.elementalInfo?.[INTERNAL_TRADE_IDS[13]],
+    ).toBeDefined();
+
+    const req = createTradeRequest(itemFilters, statFilters, item);
+    expect(req.query.filters.misc_filters?.filters.mutated?.option).toBe(
+      "true",
+    );
   });
 
   it("handles non-Unique Runeforged armour and avoids double-counting Fire Damage", () => {

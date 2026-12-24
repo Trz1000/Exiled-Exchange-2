@@ -3,7 +3,11 @@ import { StatFilter, StatFilterRoll } from "./interfaces";
 import { percentRoll, roundRoll } from "./util";
 
 export function shouldKeepArmourProps(item: ParsedItem): boolean {
-  return item.rarity !== ItemRarity.Unique || Boolean(item.runeforged);
+  return (
+    item.rarity !== ItemRarity.Unique ||
+    Boolean(item.runeforged) ||
+    Boolean(item.isMutated)
+  );
 }
 
 export function normalizeUniquePropertyRoll(

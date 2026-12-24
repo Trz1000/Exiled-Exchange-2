@@ -15,6 +15,12 @@
       >
         {{ t(`item.${item.runeforged.toLowerCase()}`) }}
       </span>
+      <span
+        v-if="item.isMutated"
+        class="ml-1.5 shrink-0 rounded bg-rose-900 px-1.5 text-xs text-yellow-100"
+      >
+        {{ t("item.mutated") }}
+      </span>
     </button>
     <button v-if="filters.corrupted" class="px-2" @click="toggleCorrupted">
       <span v-if="!filters.corrupted.value" class="text-gray-600">{{

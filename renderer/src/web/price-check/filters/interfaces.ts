@@ -62,6 +62,9 @@ export interface ItemFilters {
     tier: RuneforgedTier;
     disabled: boolean;
   };
+  mutated?: {
+    disabled: boolean;
+  };
   influences?: Array<{
     value: ItemInfluence;
     disabled: boolean;

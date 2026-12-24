@@ -9,9 +9,17 @@ import {
   createTradeRequest,
   DisplayItemLine,
 } from "@/web/price-check/trade/pathofexile-trade";
-import { createTestCreateOptions } from "@specs/helper";
+import { createTestCreateOptions, createTestItem } from "@specs/helper";
 import { setupTests } from "@specs/vitest.setup";
 import { HeartOfTheWell } from "@specs/Parser/items";
+import { ItemCategory, ItemRarity } from "@/parser";
+import { FilterTag, StatFilter } from "@/web/price-check/filters/interfaces";
+import { ModifierType, StatSource } from "@/parser/modifiers";
+import {
+  ELEMENTAL_ATTACK_DAMAGE_PSEUDO_REF,
+  filterPseudo,
+} from "@/web/price-check/filters/pseudo";
+import { resolveFirstStatRef } from "@/assets/data";
 
 function getFetchResult(idPrefix: string) {
   const filePath = path.resolve(__dirname, "../../../docs/fetchResponses.json");
@@ -104,5 +112,289 @@ describe("unrevealed mods count", () => {
     expect(body.query.filters.misc_filters?.filters.veiled?.option).toBe(
       "true",
     );
+  });
+});
+
+describe("flat elemental damage to attacks trade query", () => {
+  const fireId = "explicit.stat_1573130764";
+  const coldId = "explicit.stat_4067062424";
+  const lightningId = "explicit.stat_1754445556";
+
+  function makeSource(ref: string, value: number): StatSource {
+    const stat = resolveFirstStatRef(ref);
+    return {
+      contributes: { value, min: value, max: value },
+      modifier: {
+        info: { type: ModifierType.Explicit, tags: [] },
+        stats: [],
+      },
+      stat: {
+        stat,
+        translation: stat.matchers[0],
+        roll: { unscalable: false, dp: false, value, min: value, max: value },
+      },
+    };
+  }
+
+  function makeEleAttackFilter(
+    entries: Array<{ ref: string; value: number }>,
+    roll: { min?: number | ""; max?: number | "" },
+    disabled = false,
+  ): StatFilter {
+    const total = entries.reduce((sum, e) => sum + e.value, 0);
+    return {
+      tradeId: ["item.elemental_attack_damage"],
+      statRef: ELEMENTAL_ATTACK_DAMAGE_PSEUDO_REF,
+      text: ELEMENTAL_ATTACK_DAMAGE_PSEUDO_REF,
+      tag: FilterTag.Pseudo,
+      sources: entries.map((e) => makeSource(e.ref, e.value)),
+      roll: {
+        value: total,
+        min: roll.min,
+        max: roll.max,
+        default: { min: total, max: total },
+        dp: false,
+        isNegated: false,
+      },
+      disabled,
+    };
+  }
+
+  beforeEach(async () => {
+    setupTests();
+    await init("en");
+  });
+
+  it("emits a single count >= 1 group for 1 elemental attack mod with min and max", () => {
+    const item = {
+      ...createTestItem(),
+      rarity: ItemRarity.Rare,
+      category: ItemCategory.Ring,
+    };
+    const filters = createFilters(item, createTestCreateOptions());
+    const stat = makeEleAttackFilter(
+      [{ ref: "Adds # to # Fire damage to Attacks", value: 22 }],
+      { min: 20, max: 30 },
+    );
+
+    const body = createTradeRequest(filters, [stat], item);
+
+    expect(body.query.stats).toHaveLength(2);
+    expect(body.query.stats[0].filters).toHaveLength(0);
+    expect(body.query.stats[1]).toEqual({
+      type: "count",
+      value: { min: 1 },
+      disabled: false,
+      filters: [
+        { id: fireId, value: { min: 20, max: 30 } },
+        { id: coldId, value: { min: 20, max: 30 } },
+        { id: lightningId, value: { min: 20, max: 30 } },
+      ],
+    });
+  });
+
+  it("emits 2 tiered count groups for 2 lopsided elemental attack mods", () => {
+    const item = {
+      ...createTestItem(),
+      rarity: ItemRarity.Rare,
+      category: ItemCategory.Ring,
+    };
+    const filters = createFilters(item, createTestCreateOptions());
+    const stat = makeEleAttackFilter(
+      [
+        { ref: "Adds # to # Lightning damage to Attacks", value: 35 },
+        { ref: "Adds # to # Fire damage to Attacks", value: 8 },
+      ],
+      { min: 39 },
+    );
+
+    const body = createTradeRequest(filters, [stat], item);
+
+    expect(body.query.stats).toHaveLength(3);
+    expect(body.query.stats[1]).toEqual({
+      type: "count",
+      value: { min: 1 },
+      disabled: false,
+      filters: [
+        { id: fireId, value: { min: 31 } },
+        { id: coldId, value: { min: 31 } },
+        { id: lightningId, value: { min: 31 } },
+      ],
+    });
+    expect(body.query.stats[2]).toEqual({
+      type: "count",
+      value: { min: 2 },
+      disabled: false,
+      filters: [
+        { id: fireId, value: { min: 7 } },
+        { id: coldId, value: { min: 7 } },
+        { id: lightningId, value: { min: 7 } },
+      ],
+    });
+  });
+
+  it("collapses equal thresholds into a single count group", () => {
+    const item = {
+      ...createTestItem(),
+      rarity: ItemRarity.Rare,
+      category: ItemCategory.Gloves,
+    };
+    const filters = createFilters(item, createTestCreateOptions());
+    const stat = makeEleAttackFilter(
+      [
+        { ref: "Adds # to # Fire damage to Attacks", value: 20 },
+        { ref: "Adds # to # Cold damage to Attacks", value: 20 },
+      ],
+      { min: 36 },
+    );
+
+    const body = createTradeRequest(filters, [stat], item);
+
+    expect(body.query.stats).toHaveLength(2);
+    expect(body.query.stats[1]).toEqual({
+      type: "count",
+      value: { min: 2 },
+      disabled: false,
+      filters: [
+        { id: fireId, value: { min: 18 } },
+        { id: coldId, value: { min: 18 } },
+        { id: lightningId, value: { min: 18 } },
+      ],
+    });
+  });
+
+  it("emits tiered count groups for 3 elemental attack mods and collapses ties", () => {
+    const item = {
+      ...createTestItem(),
+      rarity: ItemRarity.Rare,
+      category: ItemCategory.Ring,
+    };
+    const filters = createFilters(item, createTestCreateOptions());
+    const stat = makeEleAttackFilter(
+      [
+        { ref: "Adds # to # Fire damage to Attacks", value: 20 },
+        { ref: "Adds # to # Cold damage to Attacks", value: 20 },
+        { ref: "Adds # to # Lightning damage to Attacks", value: 10 },
+      ],
+      { min: 45 },
+    );
+
+    const body = createTradeRequest(filters, [stat], item);
+
+    expect(body.query.stats).toHaveLength(3);
+    expect(body.query.stats[1]).toEqual({
+      type: "count",
+      value: { min: 2 },
+      disabled: false,
+      filters: [
+        { id: fireId, value: { min: 18 } },
+        { id: coldId, value: { min: 18 } },
+        { id: lightningId, value: { min: 18 } },
+      ],
+    });
+    expect(body.query.stats[2]).toEqual({
+      type: "count",
+      value: { min: 3 },
+      disabled: false,
+      filters: [
+        { id: fireId, value: { min: 9 } },
+        { id: coldId, value: { min: 9 } },
+        { id: lightningId, value: { min: 9 } },
+      ],
+    });
+  });
+
+  it("emits count >= N without roll minimums when min input is cleared", () => {
+    const item = {
+      ...createTestItem(),
+      rarity: ItemRarity.Rare,
+      category: ItemCategory.Ring,
+    };
+    const filters = createFilters(item, createTestCreateOptions());
+    const stat = makeEleAttackFilter(
+      [
+        { ref: "Adds # to # Fire damage to Attacks", value: 25 },
+        { ref: "Adds # to # Cold damage to Attacks", value: 15 },
+      ],
+      { min: "" },
+    );
+
+    const body = createTradeRequest(filters, [stat], item);
+
+    expect(body.query.stats).toHaveLength(2);
+    expect(body.query.stats[1]).toEqual({
+      type: "count",
+      value: { min: 2 },
+      disabled: false,
+      filters: [
+        { id: fireId, value: {} },
+        { id: coldId, value: {} },
+        { id: lightningId, value: {} },
+      ],
+    });
+  });
+
+  it("omits count groups when disabled and allows exact element search via individual filter", () => {
+    const item = {
+      ...createTestItem(),
+      rarity: ItemRarity.Rare,
+      category: ItemCategory.Ring,
+    };
+    const filters = createFilters(item, createTestCreateOptions());
+    const fireStat = resolveFirstStatRef("Adds # to # Fire damage to Attacks");
+    const ctx = {
+      item,
+      searchInRange: 0,
+      filters: [] as StatFilter[],
+      statsByType: [
+        {
+          stat: fireStat,
+          type: ModifierType.Explicit,
+          sources: [makeSource("Adds # to # Fire damage to Attacks", 22)],
+        },
+      ],
+    };
+
+    filterPseudo(ctx);
+    ctx.filters[0].disabled = true;
+    ctx.filters[1].disabled = false;
+
+    const body = createTradeRequest(filters, ctx.filters, item);
+
+    expect(body.query.stats).toHaveLength(1);
+    expect(body.query.stats[0].filters).toEqual([
+      { id: fireId, value: { min: 22, max: undefined }, disabled: false },
+    ]);
+  });
+
+  it("emits native pseudo.pseudo_total_attributes in trade queries", () => {
+    const item = {
+      ...createTestItem(),
+      rarity: ItemRarity.Rare,
+      category: ItemCategory.Ring,
+    };
+    const filters = createFilters(item, createTestCreateOptions());
+    const strStat = resolveFirstStatRef("# to Strength");
+    const ctx = {
+      item,
+      searchInRange: 0,
+      filters: [] as StatFilter[],
+      statsByType: [
+        {
+          stat: strStat,
+          type: ModifierType.Explicit,
+          sources: [makeSource("# to Strength", 30)],
+        },
+      ],
+    };
+
+    filterPseudo(ctx);
+    const body = createTradeRequest(filters, ctx.filters, item);
+
+    expect(body.query.stats[0].filters).toContainEqual({
+      id: "pseudo.pseudo_total_attributes",
+      value: { min: 30, max: undefined },
+      disabled: false,
+    });
   });
 });

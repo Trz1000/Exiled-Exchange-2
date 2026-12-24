@@ -35,6 +35,7 @@ import {
 } from "@/web/background/Prices";
 import { getCurrencyDetailsId } from "../trends/getDetailsId";
 import { areaLevelByAscendancyPoints } from "../filters/create-item-filters";
+import { ELEMENTAL_ATTACK_DAMAGE_REFS } from "../filters/pseudo";
 
 export const CATEGORY_TO_TRADE_ID = new Map([
   [ItemCategory.Map, "map"],
@@ -1209,6 +1210,9 @@ export function createTradeRequest(
           }
         }
         break;
+      case "item.elemental_attack_damage":
+        query.stats.push(...buildElementalAttackDamageFilters(stat));
+        break;
     }
   }
 
@@ -2147,6 +2151,82 @@ function buildMageBloodNotFilter(
   }
 
   return countFilter;
+}
+
+function buildElementalAttackDamageFilters(
+  stat: StatFilter,
+): TradeStatFilterGroup[] {
+  const explicitIds = ELEMENTAL_ATTACK_DAMAGE_REFS.map(
+    (ref) => resolveFirstStatRef(ref).trade.ids[ModifierType.Explicit][0],
+  );
+
+  const totalByRef = new Map<string, number>();
+  for (const source of stat.sources) {
+    if (!source.contributes) continue;
+    const ref = source.stat.stat.ref;
+    totalByRef.set(ref, (totalByRef.get(ref) ?? 0) + source.contributes.value);
+  }
+
+  const elementValues = Array.from(totalByRef.values())
+    .filter((v) => v > 0)
+    .sort((a, b) => b - a);
+
+  const { min: inputMin, max: inputMax } = getMinMax(stat.roll);
+
+  if (elementValues.length <= 1) {
+    return [
+      {
+        type: "count",
+        value: { min: 1 },
+        disabled: stat.disabled,
+        filters: explicitIds.map((id) => ({
+          id,
+          value: { min: inputMin, max: inputMax },
+        })),
+      },
+    ];
+  }
+
+  if (inputMin == null) {
+    return [
+      {
+        type: "count",
+        value: { min: elementValues.length },
+        disabled: stat.disabled,
+        filters: explicitIds.map((id) => ({
+          id,
+          value: {},
+        })),
+      },
+    ];
+  }
+
+  const total = elementValues.reduce((sum, v) => sum + v, 0);
+  const thresholds = elementValues.map((v) =>
+    total > 0 ? Math.floor((v * inputMin) / total + 1e-9) : 0,
+  );
+
+  const tiers: Array<{ count: number; min: number | undefined }> = [];
+  for (let i = 0; i < thresholds.length; i++) {
+    const isLastOfValue =
+      i === thresholds.length - 1 || thresholds[i] !== thresholds[i + 1];
+    if (isLastOfValue) {
+      tiers.push({
+        count: i + 1,
+        min: thresholds[i] > 0 ? thresholds[i] : undefined,
+      });
+    }
+  }
+
+  return tiers.map(({ count, min }) => ({
+    type: "count",
+    value: { min: count },
+    disabled: stat.disabled,
+    filters: explicitIds.map((id) => ({
+      id,
+      value: { min },
+    })),
+  }));
 }
 
 // Disable since this is export for tests

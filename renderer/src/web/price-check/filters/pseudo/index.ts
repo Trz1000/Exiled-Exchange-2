@@ -1,5 +1,11 @@
-import { pseudoStatByRef, stat } from "@/assets/data";
-import { ModifierType, StatCalculated, StatSource } from "@/parser/modifiers";
+import { pseudoStatByRef, stat, Stat, StatBetter } from "@/assets/data";
+import { ItemRarity } from "@/parser";
+import {
+  EXPLICIT_MOD_TYPES,
+  ModifierType,
+  StatCalculated,
+  StatSource,
+} from "@/parser/modifiers";
 import {
   calculatedStatToFilter,
   FiltersCreationContext,
@@ -62,6 +68,19 @@ const ATTRIBUTES_INFO = [
   { ref: stat("# to Strength and Dexterity"), attributes: ["str", "dex"] },
   { ref: stat("# to Dexterity and Intelligence"), attributes: ["dex", "int"] },
 ];
+
+export const ELEMENTAL_ATTACK_DAMAGE_PSEUDO_REF =
+  "Adds # total Elemental damage to Attacks";
+
+export const ELEMENTAL_ATTACK_DAMAGE_REFS = [
+  stat("Adds # to # Fire damage to Attacks"),
+  stat("Adds # to # Cold damage to Attacks"),
+  stat("Adds # to # Lightning damage to Attacks"),
+] as const;
+
+const ELEMENTAL_ATTACK_DAMAGE_SET = new Set<string>(
+  ELEMENTAL_ATTACK_DAMAGE_REFS,
+);
 
 interface PseudoRule {
   group?: string;
@@ -135,11 +154,23 @@ const PSEUDO_RULES: PseudoRule[] = [
   },
   {
     pseudo: stat("+# total to all Attributes"),
+    disabled: true,
     group: "to_all_attrs",
     stats: [
       { ref: stat("# to all Attributes") },
       // NOTE: not including other sources from `ATTRIBUTES_INFO`
     ],
+    mutate(filter) {
+      filter.hidden ??= "filters.hide_total_all_attr";
+    },
+  },
+  {
+    pseudo: stat("+# total to Attributes"),
+    disabled: false,
+    stats: ATTRIBUTES_INFO.map((info) => ({
+      ref: info.ref,
+      multiplier: info.attributes.length,
+    })),
   },
   {
     pseudo: stat("+# total to Strength"),
@@ -147,6 +178,9 @@ const PSEUDO_RULES: PseudoRule[] = [
     stats: ATTRIBUTES_INFO.filter((info) =>
       info.attributes.includes("str"),
     ).map((info) => ({ ref: info.ref })),
+    mutate(filter) {
+      filter.hidden ??= "filters.hide_attr";
+    },
   },
   {
     pseudo: stat("+# total to Dexterity"),
@@ -154,6 +188,9 @@ const PSEUDO_RULES: PseudoRule[] = [
     stats: ATTRIBUTES_INFO.filter((info) =>
       info.attributes.includes("dex"),
     ).map((info) => ({ ref: info.ref })),
+    mutate(filter) {
+      filter.hidden ??= "filters.hide_attr";
+    },
   },
   {
     pseudo: stat("+# total to Intelligence"),
@@ -161,6 +198,9 @@ const PSEUDO_RULES: PseudoRule[] = [
     stats: ATTRIBUTES_INFO.filter((info) =>
       info.attributes.includes("int"),
     ).map((info) => ({ ref: info.ref })),
+    mutate(filter) {
+      filter.hidden ??= "filters.hide_attr";
+    },
   },
   {
     pseudo: stat("+# total maximum Life"),
@@ -401,7 +441,7 @@ export function filterPseudo(ctx: FiltersCreationContext) {
       ctx.item,
     );
 
-    filter.disabled = rule.disabled ?? true;
+    filter.disabled = filter.hidden ? true : (rule.disabled ?? true);
 
     if (rule.mutate) {
       rule.mutate(filter);
@@ -464,19 +504,6 @@ export function filterPseudo(ctx: FiltersCreationContext) {
         ctx.filters = ctx.filters.filter(
           (filter) => !attrFilters.includes(filter),
         );
-      } else {
-        if (toAll != null) {
-          ctx.filters = ctx.filters.filter((filter) => !toAll.includes(filter));
-        }
-
-        if (attrFilters[2].roll!.value / attrFilters[0].roll!.value < 0.3) {
-          if (attrFilters[1].roll!.value === attrFilters[2].roll!.value) {
-            attrFilters[1].hidden = "hide_attr_same_2nd_n_3rd";
-            attrFilters[2].hidden = "hide_attr_same_2nd_n_3rd";
-          } else {
-            attrFilters[2].hidden = "hide_attr_smallest_total";
-          }
-        }
       }
     }
   }
@@ -550,34 +577,90 @@ export function filterPseudo(ctx: FiltersCreationContext) {
     if (totalRoll.value === 0) {
       // dont even bother if have none
       ctx.filters = ctx.filters.filter((f) => f !== filter);
-      return;
+    } else {
+      const dp = false;
+
+      const filterBounds = {
+        min: percentRoll(totalRoll.min, -0, Math.floor, dp),
+        max: percentRoll(totalRoll.max, +0, Math.ceil, dp),
+      };
+
+      const filterDefault = {
+        min: percentRoll(totalRoll.value, -ctx.searchInRange, Math.floor, dp),
+        max: percentRoll(totalRoll.value, +ctx.searchInRange, Math.ceil, dp),
+      };
+
+      filterDefault.min = Math.max(filterDefault.min, filterBounds.min);
+      filterDefault.max = Math.min(filterDefault.max, filterBounds.max);
+
+      filter.roll = {
+        value: roundRoll(totalRoll.value, dp),
+        min: filterDefault.min,
+        max: undefined,
+        default: filterDefault,
+        bounds: undefined,
+        dp,
+        isNegated: false,
+      };
     }
-
-    const dp = false;
-
-    const filterBounds = {
-      min: percentRoll(totalRoll.min, -0, Math.floor, dp),
-      max: percentRoll(totalRoll.max, +0, Math.ceil, dp),
-    };
-
-    const filterDefault = {
-      min: percentRoll(totalRoll.value, -ctx.searchInRange, Math.floor, dp),
-      max: percentRoll(totalRoll.value, +ctx.searchInRange, Math.ceil, dp),
-    };
-
-    filterDefault.min = Math.max(filterDefault.min, filterBounds.min);
-    filterDefault.max = Math.min(filterDefault.max, filterBounds.max);
-
-    filter.roll = {
-      value: roundRoll(totalRoll.value, dp),
-      min: filterDefault.min,
-      max: undefined,
-      default: filterDefault,
-      bounds: undefined,
-      dp,
-      isNegated: false,
-    };
   }
+
+  filterElementalAttackDamage(ctx);
+}
+
+function filterElementalAttackDamage(ctx: FiltersCreationContext) {
+  if (ctx.item.rarity === ItemRarity.Unique) return;
+
+  const eleAttackStats = ctx.statsByType.filter(
+    (calc) =>
+      EXPLICIT_MOD_TYPES.has(calc.type) &&
+      ELEMENTAL_ATTACK_DAMAGE_SET.has(calc.stat.ref) &&
+      calc.sources.some((source) => source.contributes != null),
+  );
+  if (!eleAttackStats.length) return;
+
+  const eleAttackWithTotals = eleAttackStats
+    .map((calc) => ({
+      calc,
+      total: calc.sources.reduce(
+        (sum, source) => sum + (source.contributes?.value ?? 0),
+        0,
+      ),
+    }))
+    .sort((a, b) => b.total - a.total);
+
+  const allSources = eleAttackWithTotals.flatMap(({ calc }) =>
+    calc.sources.filter((source) => source.contributes != null),
+  );
+  if (!allSources.length) return;
+
+  const pseudoStat: Stat = {
+    ref: ELEMENTAL_ATTACK_DAMAGE_PSEUDO_REF,
+    matchers: [{ string: ELEMENTAL_ATTACK_DAMAGE_PSEUDO_REF }],
+    trade: { ids: { pseudo: ["item.elemental_attack_damage"] } },
+    better: StatBetter.PositiveRoll,
+  };
+
+  const pseudoFilter = calculatedStatToFilter(
+    {
+      stat: pseudoStat,
+      type: ModifierType.Pseudo,
+      sources: allSources,
+    },
+    ctx.searchInRange,
+    ctx.item,
+  );
+  pseudoFilter.disabled = Boolean(pseudoFilter.hidden);
+  ctx.filters.push(pseudoFilter);
+
+  for (const { calc } of eleAttackWithTotals) {
+    ctx.filters.push(
+      calculatedStatToFilter(calc, ctx.searchInRange, ctx.item, true),
+    );
+  }
+
+  const consumed = new Set(eleAttackStats);
+  ctx.statsByType = ctx.statsByType.filter((calc) => !consumed.has(calc));
 }
 
 function filterPseudoSources(

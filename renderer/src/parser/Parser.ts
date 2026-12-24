@@ -4,6 +4,8 @@ import {
   CLIENT_STRINGS_REF as _$REF,
   ITEM_BY_REF,
   STAT_BY_MATCH_STR,
+  STAT_BY_REF_V2,
+  AugmentLineData,
   BaseType,
   ITEM_BY_TRANSLATED,
   TRADE_ITEM_BY_REF,
@@ -1325,7 +1327,11 @@ function applyAugmentSockets(item: ParsedItem) {
       .toSorted((a, b) => b.length - a.length);
     const augs: BaseType[][] = [];
     for (let i = 0; i < statCombinations.length;) {
-      const foundAugs = determineAugments(augmentMods[0], statCombinations[i]);
+      const foundAugs = determineAugments(
+        augmentMods[0],
+        statCombinations[i],
+        item.category,
+      );
       if (foundAugs.length) {
         augs.push(foundAugs);
         for (const combStat of statCombinations[i]) {
@@ -1350,16 +1356,20 @@ function applyAugmentSockets(item: ParsedItem) {
       })
       .flat();
 
-    if (
-      augments.length <
-      Math.max(item.augmentSockets.current, item.augmentSockets.normal)
-    ) {
-      // have possible empty sockets
+    if (augments.length > item.augmentSockets.current) {
+      augments.length = item.augmentSockets.current;
+    }
 
-      const emptyAugments = item.isCorrupted
-        ? item.augmentSockets.current - augments.length
-        : Math.max(item.augmentSockets.current, item.augmentSockets.normal) -
-          augments.length;
+    const isSocketLocked = Boolean(
+      item.isCorrupted || item.isMirrored || item.isSanctified,
+    );
+    const socketCapacity = isSocketLocked
+      ? item.augmentSockets.current
+      : Math.max(item.augmentSockets.current, item.augmentSockets.normal);
+
+    if (augments.length < socketCapacity) {
+      // have possible empty sockets
+      const emptyAugments = socketCapacity - augments.length;
       for (let i = 0; i < emptyAugments; i++) {
         augments.push(null);
       }
@@ -2101,128 +2111,304 @@ export function isArmourOrWeaponOrCaster(
   }
 }
 
+const FLOAT_EPS = 1e-6;
+
 function modifiedBfs(
   remaining: number,
   combo: number[],
   available: number[],
 ): number[] | null {
-  if (remaining === 0) return [...combo];
+  if (Math.abs(remaining) < FLOAT_EPS) return [...combo];
   if (combo.length >= 7 || available.length > 8) return [];
 
-  let best: number[] | null = null;
-  for (const augValue of available) {
-    if (augValue > remaining) {
-      // overflow
-      continue;
+  const sign = remaining > 0 ? 1 : -1;
+  const candidates = [
+    ...new Set(available.filter((v) => v * sign > 0)),
+  ].toSorted((a, b) => Math.abs(b) - Math.abs(a));
+  if (candidates.length === 0) return null;
+
+  let hitDepthLimit = false;
+
+  function search(
+    rem: number,
+    current: number[],
+    startIdx: number,
+  ): number[] | null {
+    if (Math.abs(rem) < FLOAT_EPS) return [...current];
+    if (current.length >= 7) {
+      hitDepthLimit = true;
+      return null;
     }
-    combo.push(augValue);
-    const result = modifiedBfs(remaining - augValue, combo, available);
-    combo.pop();
-    if (result) {
-      if (!best || result.length < best.length) {
-        best = result;
-      } else if (result.length === best.length) {
-        const resultMax = Math.max(
-          ...result.map((v) => result.filter((x) => x === v).length),
-        );
-        const bestMax = Math.max(
-          ...best.map((v) => best!.filter((x) => x === v).length),
-        );
-        if (resultMax > bestMax) {
+
+    let best: number[] | null = null;
+    for (let i = startIdx; i < candidates.length; i++) {
+      const augValue = candidates[i];
+      if (Math.abs(augValue) > Math.abs(rem) + FLOAT_EPS) {
+        // overflow
+        continue;
+      }
+      current.push(augValue);
+      const result = search(rem - augValue, current, i);
+      current.pop();
+      if (result) {
+        if (!best || result.length < best.length) {
           best = result;
-        } else if (resultMax === bestMax) {
-          const resultSet = new Set(result);
-          const bestSet = new Set(best);
-          if (resultSet.size < bestSet.size) {
-            // use one with more duplicates
+        } else if (result.length === best.length) {
+          const resultMax = Math.max(
+            ...result.map((v) => result.filter((x) => x === v).length),
+          );
+          const bestMax = Math.max(
+            ...best.map((v) => best!.filter((x) => x === v).length),
+          );
+          if (resultMax > bestMax) {
             best = result;
+          } else if (resultMax === bestMax) {
+            const resultSet = new Set(result);
+            const bestSet = new Set(best);
+            if (resultSet.size < bestSet.size) {
+              // use one with more duplicates
+              best = result;
+            }
           }
         }
       }
     }
+    return best;
   }
-  return best?.toSorted((a, b) => b - a) ?? null;
+
+  const best = search(remaining, [...combo], 0);
+  if (best) {
+    return best.toSorted((a, b) => Math.abs(b) - Math.abs(a));
+  }
+  return hitDepthLimit ? [] : null;
+}
+
+interface AugmentStatSpec {
+  tradeId: string;
+  isFlag: boolean;
+  expectedValue: number;
+}
+
+function augmentMatchesCategory(
+  categories: ItemCategory[],
+  category: ItemCategory | undefined,
+): boolean {
+  if (!category || category === ItemCategory.Unknown) return true;
+  if (categories.includes(category)) return true;
+  if (
+    category === ItemCategory.TowerShield &&
+    categories.includes("TowerShield" as ItemCategory)
+  ) {
+    return true;
+  }
+  if (
+    (category === ItemCategory.Targe ||
+      category === ItemCategory.CrestShield) &&
+    categories.includes(ItemCategory.TowerShield)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function getAugmentLineGroups(
+  baseItem: BaseType,
+  category?: ItemCategory,
+): AugmentStatSpec[][] {
+  if (!baseItem.augment) return [];
+  const grouped = new Map<string, AugmentLineData[]>();
+  for (const line of baseItem.augment) {
+    if (!line.tradeId?.length) continue;
+    const key = line.categories.join("|");
+    let list = grouped.get(key);
+    if (!list) {
+      list = [];
+      grouped.set(key, list);
+    }
+    list.push(line);
+  }
+
+  return [...grouped.values()]
+    .filter((lines) => augmentMatchesCategory(lines[0].categories, category))
+    .map((lines) => {
+      let offset = 0;
+      return lines.map((line) => {
+        const hashCount = (line.string.match(/#/g) || []).length;
+        const slotCount = Math.max(1, hashCount);
+        const lineValues = line.values.slice(offset, offset + slotCount);
+        offset += slotCount;
+        const expectedValue =
+          hashCount > 1 ? avg(lineValues) : (lineValues[0] ?? 0);
+        return {
+          tradeId: line.tradeId![0],
+          isFlag: hashCount === 0,
+          expectedValue,
+        };
+      });
+    });
+}
+
+function resolveAugmentTradeId(
+  calc: StatCalculated,
+  category?: ItemCategory,
+): string | undefined {
+  const matchesCategory = (id: string | undefined) =>
+    Boolean(
+      id &&
+        AUGMENT_DATA_BY_TRADE_ID[id]?.some((aug) =>
+          augmentMatchesCategory(aug.categories, category),
+        ),
+    );
+
+  const directId = calc.stat.trade.ids[ModifierType.Augment]?.[0];
+  if (matchesCategory(directId)) {
+    return directId;
+  }
+
+  const statOrGroup = STAT_BY_REF_V2(calc.stat.ref);
+  if (statOrGroup && "stats" in statOrGroup) {
+    for (const sibling of statOrGroup.stats) {
+      if (sibling.ref !== calc.stat.ref) continue;
+      const siblingId = sibling.trade.ids[ModifierType.Augment]?.[0];
+      if (matchesCategory(siblingId)) {
+        return siblingId;
+      }
+    }
+  }
+
+  return directId;
 }
 
 function determineAugments(
-  mod: ParsedModifier,
+  mod: ParsedModifier | undefined,
   statCalcs: StatCalculated[],
+  category?: ItemCategory,
 ): BaseType[] {
-  if (mod.info.type !== ModifierType.Augment) return [];
-  const augmentAppliedValue = statCalcs
-    .map((s) => s.sources[0].contributes?.value)
-    .filter((v) => v !== undefined);
+  if (!mod || mod.info.type !== ModifierType.Augment || !statCalcs.length) {
+    return [];
+  }
 
-  // const augmentTradeId = statCalcs[0].stat.trade.ids[ModifierType.Augment][0];
-  // const possibleAugments = AUGMENT_DATA_BY_TRADE_ID[augmentTradeId];
+  const statEntries = statCalcs.map((calc) => ({
+    tradeId: resolveAugmentTradeId(calc, category),
+    appliedValue: calc.sources[0]?.contributes?.value,
+  }));
+  if (statEntries.some((entry) => !entry.tradeId)) return [];
 
-  const allTradeIds = statCalcs.map(
-    (c) => c.stat.trade.ids[ModifierType.Augment][0],
-  );
-  const allPossibleAugments = allTradeIds
-    .map((id) => AUGMENT_DATA_BY_TRADE_ID[id])
-    .filter((v) => v !== undefined);
+  const allPossibleAugments = statEntries.map((entry) => {
+    const raw = AUGMENT_DATA_BY_TRADE_ID[entry.tradeId!];
+    if (!raw) return undefined;
+    return raw.filter((aug) => augmentMatchesCategory(aug.categories, category));
+  });
+  if (allPossibleAugments.some((group) => !group || !group.length)) return [];
 
   const augmentRefSets = allPossibleAugments.map(
-    (augGroup) => new Set(augGroup.map((a) => a.refName)),
+    (augGroup) => new Set(augGroup!.map((a) => a.refName)),
   );
+  const candidateRefs = augmentRefSets.reduce(
+    (acc, set) => set.intersection(acc),
+    augmentRefSets[0],
+  );
+  if (!candidateRefs.size) return [];
 
-  const morePossibleAugments = augmentRefSets.reduce((acc, set) => {
-    return set.intersection(acc);
-  }, augmentRefSets[0]);
+  if (statEntries.length > 1) {
+    for (const refName of candidateRefs) {
+      const baseItem = ITEM_BY_REF("ITEM", refName)?.[0];
+      if (!baseItem) continue;
 
-  // intersect all possible augments
-  const possibleAugments = allPossibleAugments
-    .map((augGroup) =>
-      augGroup.filter((aug) => morePossibleAugments.has(aug.refName)),
-    )
-    .find((f) => f.length);
+      for (const group of getAugmentLineGroups(baseItem, category)) {
+        if (group.length !== statEntries.length) continue;
 
-  if (!possibleAugments) return [];
+        const specByTradeId = new Map(
+          group.map((spec) => [spec.tradeId, spec]),
+        );
+        if (specByTradeId.size !== statEntries.length) continue;
+
+        let matched = true;
+        let count: number | undefined;
+        for (const entry of statEntries) {
+          const spec = specByTradeId.get(entry.tradeId!);
+          if (!spec) {
+            matched = false;
+            break;
+          }
+          if (spec.isFlag) {
+            if (
+              entry.appliedValue !== undefined &&
+              Math.abs(entry.appliedValue - spec.expectedValue) >= FLOAT_EPS
+            ) {
+              matched = false;
+              break;
+            }
+            continue;
+          }
+          if (entry.appliedValue === undefined || spec.expectedValue === 0) {
+            matched = false;
+            break;
+          }
+          const ratio = entry.appliedValue / spec.expectedValue;
+          const rounded = Math.round(ratio);
+          if (
+            rounded < 1 ||
+            rounded > 7 ||
+            Math.abs(entry.appliedValue - rounded * spec.expectedValue) >=
+              FLOAT_EPS
+          ) {
+            matched = false;
+            break;
+          }
+          if (count === undefined) {
+            count = rounded;
+          } else if (count !== rounded) {
+            matched = false;
+            break;
+          }
+        }
+
+        if (matched) {
+          return Array(count ?? 1).fill(baseItem);
+        }
+      }
+    }
+    return [];
+  }
+
+  const entry = statEntries[0];
+  const singleCandidates: Array<{
+    baseItem: BaseType;
+    spec: AugmentStatSpec;
+  }> = [];
+
+  for (const refName of candidateRefs) {
+    const baseItem = ITEM_BY_REF("ITEM", refName)?.[0];
+    if (!baseItem) continue;
+    for (const group of getAugmentLineGroups(baseItem, category)) {
+      if (group.length !== 1 || group[0].tradeId !== entry.tradeId) continue;
+      singleCandidates.push({ baseItem, spec: group[0] });
+    }
+  }
+  if (!singleCandidates.length) return [];
 
   // something like "Raven-Touched"
-  if (!augmentAppliedValue || !augmentAppliedValue.length) {
-    const singleAugment = possibleAugments[0];
-    return [ITEM_BY_REF("ITEM", singleAugment.refName)![0]];
+  if (entry.appliedValue === undefined) {
+    const flagCandidate =
+      singleCandidates.find((c) => c.spec.isFlag) ?? singleCandidates[0];
+    return [flagCandidate.baseItem];
   }
 
-  if (augmentAppliedValue.length > 1) {
-    const likelyAugment = possibleAugments.find(
-      (aug) =>
-        new Set(aug.values).intersection(new Set(augmentAppliedValue)).size ===
-        augmentAppliedValue.length,
-    );
-    if (!likelyAugment) return [];
-    return [ITEM_BY_REF("ITEM", likelyAugment.refName)![0]];
-  }
-
-  // // Calculate how many of this augment are in the item
-  const availableAugmentValues = possibleAugments
-    .map((augment) => {
-      if (augment.values.length === 1) return augment.values[0];
-
-      // stats like "# to # added Lightning Damage"
-      if ((augment.baseStat.match(/#/g) || []).length > 1) {
-        const sum = augment.values.reduce((a, b) => a + b, 0);
-        return sum / augment.values.length || 0;
-      }
-
-      // everything else
-      return augment.values[0];
-    })
-    .toSorted((a, b) => b - a);
+  const availableAugmentValues = [
+    ...new Set(singleCandidates.map((c) => c.spec.expectedValue)),
+  ].toSorted((a, b) => Math.abs(b) - Math.abs(a));
 
   // BFS to find all combinations with minimum count
   const likelyValues =
-    modifiedBfs(augmentAppliedValue[0], [], availableAugmentValues) ?? [];
+    modifiedBfs(entry.appliedValue, [], availableAugmentValues) ?? [];
 
-  return likelyValues.map((v) => {
-    const augment = possibleAugments.find(
-      (aug) =>
-        aug.values.some((augVal) => augVal === v) || avg(aug.values) === v,
-    )!;
-    return ITEM_BY_REF("ITEM", augment.refName)![0];
-  });
+  return likelyValues.map(
+    (v) =>
+      singleCandidates.find(
+        (c) => Math.abs(c.spec.expectedValue - v) < FLOAT_EPS,
+      )!.baseItem,
+  );
 }
 
 export function replaceHashWithValues(template: string, values: number[]) {

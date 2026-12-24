@@ -1,13 +1,19 @@
 import { init } from "@/assets/data";
-import { ItemCategory } from "@/parser";
+import { ItemCategory, parseClipboard } from "@/parser";
 import { ParsedModifier } from "@/parser/advanced-mod-desc";
 import { ModifierType, StatCalculated } from "@/parser/modifiers";
 import { __testExports } from "@/parser/Parser";
 import { getSavedAugments } from "@/parser/augment-builder";
 import { AppConfig } from "@/web/Config";
 import { PriceCheckWidget } from "@/web/overlay/widgets";
+import { createFilters } from "@/web/price-check/filters/create-item-filters";
 import { AugmentSaveType } from "@/web/price-check/item-editor/item-editor";
-import { createTestItem, makeCalcStat } from "@specs/helper";
+import { createTradeRequest } from "@/web/price-check/trade/pathofexile-trade";
+import {
+  createTestCreateOptions,
+  createTestItem,
+  makeCalcStat,
+} from "@specs/helper";
 import { setupTests } from "@specs/vitest.setup";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -271,6 +277,22 @@ describe("BFS", () => {
 
     expect(result).toHaveLength(0);
   }, 50);
+
+  it.each([
+    [-50, [-50], [-50]],
+    [-100, [-50], [-50, -50]],
+    [-150, [-50], [-50, -50, -50]],
+    [-25, [-50], null],
+    [5, [5, -15], [5]],
+    [40, [5, 10, 20], [20, 20]],
+  ])(
+    "%#. handles negative, mixed-sign, and depth-limited BFS (%o, %o -> %o)",
+    (target, options, expected) => {
+      const result = __testExports.modifiedBfs(target, [], options);
+
+      expect(result).toEqual(expected);
+    },
+  );
 });
 
 describe("parseAugmentSockets", () => {
@@ -552,5 +574,203 @@ describe("getSavedAugments", () => {
       "Greater Iron Rune",
       null,
     ]);
+  });
+});
+
+describe("3-socket body armour with Rune of Foundations and Warding runes", () => {
+  beforeEach(async () => {
+    setupTests();
+    await init("en");
+  });
+
+  function makeThreeSocketArmourText(runeLines: string[]) {
+    return `Item Class: Body Armours
+Rarity: Rare
+Doom Shell
+Fur Plate
+--------
+Quality: +20% (augmented)
+Armour: 400 (augmented)
+--------
+Requires: Level 40, 80 Str
+--------
+Sockets: S S S
+--------
+Item Level: 75
+--------
+${runeLines.join("\n")}
+--------
+{ Prefix Modifier "Resplendent" (Tier: 1) — Life }
++85(80-99) to maximum Life`;
+  }
+
+  it.each([
+    {
+      label: "1x Rune of Foundations + 2x Warding Rune of Reinforcement",
+      runeLines: [
+        "+30 to Armour (rune)",
+        "+30 to Evasion Rating (rune)",
+        "+10 to maximum Energy Shield (rune)",
+        "40% increased Runic Ward (rune)",
+      ],
+      expectedAugments: [
+        "Rune of Foundations",
+        "Warding Rune of Reinforcement",
+        "Warding Rune of Reinforcement",
+      ],
+      expectedAvailable: 3,
+    },
+    {
+      label: "2x Rune of Foundations + 1x Craiceann's Rune of Warding",
+      runeLines: [
+        "+60 to Armour (rune)",
+        "+60 to Evasion Rating (rune)",
+        "+20 to maximum Energy Shield (rune)",
+        "50% reduced effect of Curses on you (rune)",
+      ],
+      expectedAugments: [
+        "Rune of Foundations",
+        "Rune of Foundations",
+        "Craiceann's Rune of Warding",
+      ],
+      expectedAvailable: 3,
+    },
+    {
+      label: "1x Rune of Foundations + 2x Craiceann's Rune of Warding",
+      runeLines: [
+        "+30 to Armour (rune)",
+        "+30 to Evasion Rating (rune)",
+        "+10 to maximum Energy Shield (rune)",
+        "100% reduced effect of Curses on you (rune)",
+      ],
+      expectedAugments: [
+        "Rune of Foundations",
+        "Craiceann's Rune of Warding",
+        "Craiceann's Rune of Warding",
+      ],
+      expectedAvailable: 3,
+    },
+    {
+      label: "2x Rune of Foundations + 1x Warding Rune of Heart",
+      runeLines: [
+        "+60 to Armour (rune)",
+        "+60 to Evasion Rating (rune)",
+        "+20 to maximum Energy Shield (rune)",
+        "Gain 5% of maximum Life as Extra maximum Runic Ward (rune)",
+      ],
+      expectedAugments: [
+        "Rune of Foundations",
+        "Rune of Foundations",
+        "Warding Rune of Heart",
+      ],
+      expectedAvailable: 3,
+    },
+    {
+      label: "3x Rune of Foundations",
+      runeLines: [
+        "+90 to Armour (rune)",
+        "+90 to Evasion Rating (rune)",
+        "+30 to maximum Energy Shield (rune)",
+      ],
+      expectedAugments: [
+        "Rune of Foundations",
+        "Rune of Foundations",
+        "Rune of Foundations",
+      ],
+      expectedAvailable: 3,
+    },
+    {
+      label: "1x Atziri's Soul Core of Vitality (socketBound) + 2x Rune of Foundations",
+      runeLines: [
+        "Corrupting will always result in change (rune)",
+        "1% increased Maximum Life for each Corrupted Item Equipped (rune)",
+        "+60 to Armour (rune)",
+        "+60 to Evasion Rating (rune)",
+        "+20 to maximum Energy Shield (rune)",
+      ],
+      expectedAugments: [
+        "Rune of Foundations",
+        "Rune of Foundations",
+        "Atziri's Soul Core of Vitality",
+      ],
+      expectedAvailable: 2,
+    },
+  ])(
+    "detects exact sockets and trade rune_sockets.min for $label",
+    ({ runeLines, expectedAugments, expectedAvailable }) => {
+      const parsed = parseClipboard(makeThreeSocketArmourText(runeLines));
+      expect(parsed.isOk()).toBe(true);
+      const item = parsed._unsafeUnwrap();
+
+      expect(item.augmentSockets?.current).toBe(3);
+      expect(item.augmentSockets?.empty).toBe(0);
+      expect(item.augmentSockets?.available).toBe(expectedAvailable);
+      expect(
+        item.augmentSockets?.augments.map((aug) => aug?.refName).sort(),
+      ).toEqual([...expectedAugments].sort());
+
+      const filters = createFilters(item, createTestCreateOptions());
+      expect(filters.augmentSockets).toEqual({
+        value: expectedAvailable,
+        disabled: false,
+      });
+
+      const request = createTradeRequest(filters, [], item);
+      expect(
+        request.query.filters.equipment_filters?.filters?.rune_sockets?.min,
+      ).toBe(expectedAvailable);
+    },
+  );
+
+  it("never exceeds actual socket count when rune values are scaled beyond current sockets", () => {
+    const parsed = parseClipboard(
+      makeThreeSocketArmourText([
+        "80% increased Armour, Evasion and Energy Shield (rune)",
+      ]),
+    );
+    expect(parsed.isOk()).toBe(true);
+    const item = parsed._unsafeUnwrap();
+
+    expect(item.augmentSockets?.current).toBe(3);
+    expect(item.augmentSockets?.augments).toHaveLength(3);
+    expect(item.augmentSockets?.available).toBe(3);
+
+    const filters = createFilters(item, createTestCreateOptions());
+    expect(filters.augmentSockets).toEqual({
+      value: 3,
+      disabled: false,
+    });
+  });
+
+  it("handles duplicate-value and range-value multi-stat augments", () => {
+    const flow = __testExports.determineAugments(
+      { info: { type: ModifierType.Augment } } as unknown as ParsedModifier,
+      [
+        makeCalcStat("#% increased Skill Effect Duration", 8, {
+          type: ModifierType.Augment,
+        }),
+        makeCalcStat("#% increased Cooldown Recovery Rate", 8, {
+          type: ModifierType.Augment,
+        }),
+      ],
+      ItemCategory.Helmet,
+    );
+    expect(flow.map((a) => a.refName)).toEqual([
+      "Quipolatl's Soul Core of Flow",
+    ]);
+
+    const vitalFlame = __testExports.determineAugments(
+      { info: { type: ModifierType.Augment } } as unknown as ParsedModifier,
+      [
+        makeCalcStat("Adds # to # Fire Damage", 14.5, {
+          type: ModifierType.Augment,
+        }),
+        makeCalcStat("#% of Skill Mana Costs Converted to Life Costs", 15, {
+          type: ModifierType.Augment,
+        }),
+      ],
+      ItemCategory.OneHandedMace,
+    );
+    expect(vitalFlame.map((a) => a.refName)).toEqual(["Rune of Vital Flame"]);
   });
 });

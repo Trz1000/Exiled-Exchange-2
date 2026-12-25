@@ -28,7 +28,8 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 npm run lint
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if (-not $SkipTests) {
-  npx vitest run specs/Parser/ specs/web/price-check/ specs/data/
+  # client-log.test.ts is CRLF/UTC-sensitive on Windows; full suite runs on Linux CI
+  npx vitest run --exclude specs/web/client-log.test.ts
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 npm run build

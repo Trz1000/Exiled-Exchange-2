@@ -7,6 +7,7 @@ on:
     paths-ignore:
       - 'docs/**'
       - 'README.md'
+      - 'scripts/**'
       - '.github/workflows/sync-upstream.yml'
   workflow_dispatch:
   workflow_call:
@@ -95,6 +96,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ needs.build-renderer.outputs.sha }}
+          fetch-depth: 0
+          fetch-tags: true
       - uses: actions/setup-node@v6
         with:
           node-version: 24
@@ -144,10 +147,52 @@ jobs:
             if (-not (Test-Path $f)) { throw "Missing release artifact: $f" }
           }
 
-          $notes = "Automated fork build based on upstream Exiled Exchange 2 v$env:UPSTREAM_VERSION.`n`nIncludes custom changes on ``custom`` branch (Runeforged/Runemastered detection & UI, Unique weapon DPS/property filters, Runeforged/Runemastered unique armour defences)."
+          $prevTag = $null
+          $prevEap = $ErrorActionPreference
+          try {
+            $ErrorActionPreference = 'Continue'
+            $descLines = @(git describe --tags --abbrev=0 --match "v*-fork.*" "HEAD~1" 2>$null)
+            if ($LASTEXITCODE -eq 0 -and $descLines.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($descLines[0])) {
+              $prevTag = $descLines[0].Trim()
+            }
+          } finally {
+            $ErrorActionPreference = $prevEap
+          }
+
+          $sectionTitle = ""
+          $commits = @()
+          if ($prevTag) {
+            $sectionTitle = "Changes since $prevTag"
+            $commits = @(git log --no-merges --pretty=format:"- %s (%h)" "$prevTag..HEAD")
+          } else {
+            $prevEap = $ErrorActionPreference
+            try {
+              $ErrorActionPreference = 'Continue'
+              $null = git fetch origin master 2>&1
+              if ($LASTEXITCODE -eq 0) {
+                $sectionTitle = "Custom changes on top of upstream v$env:UPSTREAM_VERSION"
+                $commits = @(git log --no-merges --pretty=format:"- %s (%h)" "origin/master..HEAD")
+              }
+            } finally {
+              $ErrorActionPreference = $prevEap
+            }
+          }
+
+          if (-not $commits -or $commits.Count -eq 0) {
+            $sectionTitle = "Included commit"
+            $commits = @(git log -n 1 --pretty=format:"- %s (%h)" HEAD)
+          }
+
+          $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
+          $notesLines = @(
+            "Automated fork build based on upstream Exiled Exchange 2 v$env:UPSTREAM_VERSION.",
+            "",
+            "### $sectionTitle"
+          ) + $commits
+          Set-Content -Path $notesPath -Value ($notesLines -join "`n") -Encoding utf8NoBOM
 
           gh release create $tag $setup $blockmap $portable $latest `
             --target $env:TARGET_SHA `
             --latest `
             --title "Exiled Exchange 2 $tag" `
-            --notes $notes
+            --notes-file $notesPath

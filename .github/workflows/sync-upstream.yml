@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: custom
+          ref: main
           fetch-depth: 0
       - uses: actions/setup-node@v6
         with:
@@ -50,7 +50,7 @@ jobs:
           fi
 
           if git merge-base --is-ancestor upstream/master HEAD; then
-            echo "custom is already up to date with upstream/master."
+            echo "main is already up to date with upstream/master."
             echo "needs_rebase=false" >> "$GITHUB_OUTPUT"
           else
             OLD_BASE="$(git merge-base upstream/master HEAD)"
@@ -58,7 +58,7 @@ jobs:
             echo "needs_rebase=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Rebase custom onto upstream/master and validate
+      - name: Rebase main onto upstream/master and validate
         id: rebase
         shell: bash
         env:
@@ -86,8 +86,8 @@ jobs:
           if ! git rebase upstream/master; then
             CONFLICTS="$(git diff --name-only --diff-filter=U || true)"
             git rebase --abort || true
-            BODY="$(printf 'Automatic rebase of `custom` onto `Kvan7/Exiled-Exchange-2:master` (`%s`) hit merge conflicts.\n\nConflicting files:\n```\n%s\n```\n\n`custom` was left untouched. Resolve locally with:\n```powershell\ngit fetch upstream\ngit checkout custom\ngit rebase upstream/master\ngit push --force-with-lease origin custom\n```' "$UPSTREAM_SHA" "$CONFLICTS")"
-            open_or_update_issue "[Auto-Sync] Conflict rebasing custom onto upstream/master" "$BODY"
+            BODY="$(printf 'Automatic rebase of `main` onto `Kvan7/Exiled-Exchange-2:master` (`%s`) hit merge conflicts.\n\nConflicting files:\n```\n%s\n```\n\n`main` was left untouched. Resolve locally with:\n```powershell\ngit fetch upstream\ngit checkout main\ngit rebase upstream/master\ngit push --force-with-lease origin main\n```' "$UPSTREAM_SHA" "$CONFLICTS")"
+            open_or_update_issue "[Auto-Sync] Conflict rebasing main onto upstream/master" "$BODY"
             exit 1
           fi
 
@@ -96,16 +96,16 @@ jobs:
             cd renderer && npm ci && npm run check-types && npm run lint && npm run test -- --run &&
             cd ../main && npm ci && npm run check-types
           ); then
-            BODY="$(printf 'Automatic rebase of `custom` onto `Kvan7/Exiled-Exchange-2:master` (`%s`) succeeded without git conflicts, but validation (typecheck/lint/tests) failed.\n\n`custom` was NOT pushed. Inspect the workflow run logs for details.' "$UPSTREAM_SHA")"
-            open_or_update_issue "[Auto-Sync] Validation failed after rebasing custom" "$BODY"
+            BODY="$(printf 'Automatic rebase of `main` onto `Kvan7/Exiled-Exchange-2:master` (`%s`) succeeded without git conflicts, but validation (typecheck/lint/tests) failed.\n\n`main` was NOT pushed. Inspect the workflow run logs for details.' "$UPSTREAM_SHA")"
+            open_or_update_issue "[Auto-Sync] Validation failed after rebasing main" "$BODY"
             exit 1
           fi
 
-          git push --force-with-lease origin HEAD:custom
+          git push --force-with-lease origin HEAD:main
 
           # Close any previously opened conflict issue
           for num in $(gh issue list --state open --search 'in:title "[Auto-Sync]"' --json number --jq '.[].number'); do
-            gh issue close "$num" --comment "Resolved automatically: \`custom\` is now synced onto upstream \`${UPSTREAM_SHA}\`."
+            gh issue close "$num" --comment "Resolved automatically: \`main\` is now synced onto upstream \`${UPSTREAM_SHA}\`."
           done
 
           APP_DIFF="$(git diff --name-only "$OLD_BASE" "$UPSTREAM_SHA" -- main/ renderer/ || true)"

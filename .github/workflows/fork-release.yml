@@ -3,7 +3,7 @@ name: Fork Windows Release
 on:
   push:
     branches:
-      - 'custom'
+      - 'main'
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: custom
+          ref: main
           fetch-depth: 0
           fetch-tags: true
       - uses: actions/setup-node@v6

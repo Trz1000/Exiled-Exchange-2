@@ -9,10 +9,10 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $repoRoot
 
 if (-not $SkipSync) {
-  Write-Host '=== Fetching upstream/master and rebasing custom ===' -ForegroundColor Cyan
+  Write-Host '=== Fetching upstream/master and rebasing main ===' -ForegroundColor Cyan
   git fetch upstream master
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  git checkout custom
+  git checkout main
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   git rebase upstream/master
   if ($LASTEXITCODE -ne 0) {

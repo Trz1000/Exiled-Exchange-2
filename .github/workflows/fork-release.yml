@@ -7,6 +7,7 @@ on:
     paths-ignore:
       - 'docs/**'
       - 'README.md'
+      - '.github/README.md'
       - 'scripts/**'
       - '.github/workflows/sync-upstream.yml'
   workflow_dispatch:

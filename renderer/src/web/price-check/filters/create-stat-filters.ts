@@ -674,6 +674,25 @@ function filterAdjustmentForNegate(roll: NonNullable<StatFilter["roll"]>) {
   roll.max = typeof swap.min === "number" ? -1 * swap.min : undefined;
 }
 
+const FLAT_PHYS_ATTACK_CATEGORIES = new Set<ItemCategory>([
+  ItemCategory.Ring,
+  ItemCategory.Gloves,
+  ItemCategory.Quiver,
+]);
+
+const SKILL_LEVEL_CATEGORIES = new Set<ItemCategory>([
+  ItemCategory.Amulet,
+  ItemCategory.Wand,
+  ItemCategory.Staff,
+  ItemCategory.Sceptre,
+  ItemCategory.Focus,
+]);
+
+const SPIRIT_CATEGORIES = new Set<ItemCategory>([
+  ItemCategory.Amulet,
+  ItemCategory.BodyArmour,
+]);
+
 export function finalFilterTweaks(ctx: FiltersCreationContext) {
   const { item } = ctx;
 
@@ -791,6 +810,36 @@ export function finalFilterTweaks(ctx: FiltersCreationContext) {
       possibleCatalyst
     ) {
       filter.editorAdded = possibleCatalyst;
+    }
+  }
+
+  if (item.rarity !== ItemRarity.Unique && !item.isVeiled && item.category) {
+    for (const filter of ctx.filters) {
+      if (filter.hidden || (filter.roll != null && filter.roll.value <= 0)) {
+        continue;
+      }
+
+      const isFlatPhysAttack =
+        FLAT_PHYS_ATTACK_CATEGORIES.has(item.category) &&
+        filter.statRef === "Adds # to # Physical Damage to Attacks" &&
+        filter.tag === FilterTag.Explicit;
+      const isSkillLevel =
+        SKILL_LEVEL_CATEGORIES.has(item.category) &&
+        filter.statRef.startsWith("# to Level of all ") &&
+        filter.statRef.endsWith(" Skills") &&
+        (filter.tag === FilterTag.Explicit ||
+          filter.tag === FilterTag.Enchant ||
+          filter.tag === FilterTag.Corrupted);
+      const isSpirit =
+        SPIRIT_CATEGORIES.has(item.category) &&
+        filter.statRef === "# to Spirit" &&
+        (filter.tag === FilterTag.Explicit ||
+          filter.tag === FilterTag.Enchant ||
+          filter.tag === FilterTag.Corrupted);
+
+      if (isFlatPhysAttack || isSkillLevel || isSpirit) {
+        filter.disabled = false;
+      }
     }
   }
 

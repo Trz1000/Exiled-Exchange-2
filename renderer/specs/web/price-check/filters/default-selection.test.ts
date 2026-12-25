@@ -1,0 +1,542 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { init } from "@/assets/data";
+import { parseClipboard } from "@/parser";
+import { initUiModFilters } from "@/web/price-check/filters/create-stat-filters";
+import { FilterTag, StatFilter } from "@/web/price-check/filters/interfaces";
+import type * as ConfigModule from "@/web/Config";
+import type { PriceCheckWidget } from "@/web/overlay/widgets";
+import { setupTests } from "@specs/vitest.setup";
+
+vi.mock("@/web/overlay/widget-registry.js", () => ({
+  registry: {
+    widgets: [
+      {
+        widget: {
+          type: "price-check",
+          instances: "single",
+          initInstance: () => ({
+            wmId: 1,
+            wmType: "price-check",
+            wmTitle: "",
+            wmWants: "hide",
+            wmZorder: "exclusive",
+            wmFlags: ["hide-on-blur", "menu::skip"],
+            defaultAllSelected: false,
+            listingType: "securable",
+            defaultCurrency: null,
+          }),
+        },
+      },
+    ],
+    getWidgetComponent: () => undefined,
+  },
+}));
+
+const OPTS = { searchStatRange: 10, defaultAllSelected: false };
+
+function parseFilters(rawText: string, mutate?: (item: ReturnType<typeof parseItem>) => void) {
+  const item = parseItem(rawText);
+  mutate?.(item);
+  return { item, filters: initUiModFilters(item, OPTS) };
+}
+
+function parseItem(rawText: string) {
+  const result = parseClipboard(rawText);
+  if (result.isErr()) {
+    throw new Error(`Failed to parse item: ${result.error}\n${rawText}`);
+  }
+  return result.value;
+}
+
+function checkedFilters(filters: StatFilter[]) {
+  return filters.filter((f) => !f.disabled);
+}
+
+describe("category-aware default stat filter selection", () => {
+  beforeEach(async () => {
+    setupTests();
+    await init("en");
+  });
+
+  it("checks only DPS, Crit, and APS on a rare Dagger with augments, Corrupted Blood, attributes, and resists", () => {
+    const { item, filters } = parseFilters(`Item Class: Daggers
+Rarity: Rare
+Night Fang
+Cinquedea
+--------
+Quality: +20% (augmented)
+Physical Damage: 90-150 (augmented)
+Critical Hit Chance: 10.00% (augmented)
+Attacks per Second: 1.77 (augmented)
+--------
+Requires: Level 65, 90 Dex, 90 Int
+--------
+Sockets: S
+--------
+Item Level: 82
+--------
+20% increased Physical Damage (rune)
+10% increased Rarity of Items found (rune)
+--------
+{ Prefix Modifier "Tyrannical" (Tier: 1) — Damage, Physical }
+150% increased Physical Damage
+{ Prefix Modifier "Bloodletting" (Tier: 2) — Physical }
+Inflicts Corrupted Blood equal to 15% of Physical Hit Damage
+{ Suffix Modifier "of Celebration" (Tier: 2) — Attack, Speed }
+18% increased Attack Speed
+{ Suffix Modifier "of Precision" (Tier: 2) — Attack, Critical }
++3.50% to Critical Hit Chance
+{ Suffix Modifier "of the Lynx" (Tier: 3) — Attribute }
++25 to Dexterity
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++35% to Fire Resistance
+`);
+
+    expect(item.category).toBe("Dagger");
+    const enabled = checkedFilters(filters).map((f) => f.tradeId[0]);
+    expect(enabled).toEqual(
+      expect.arrayContaining(["item.physical_dps", "item.aps", "item.crit"]),
+    );
+    expect(enabled).toHaveLength(3);
+
+    expect(
+      filters.find((f) => f.statRef.includes("Corrupted Blood"))?.disabled,
+    ).toBe(true);
+    const daggerAugments = filters.filter((f) => f.tag === FilterTag.Augment);
+    expect(daggerAugments.length).toBeGreaterThan(0);
+    expect(daggerAugments.every((f) => f.disabled)).toBe(true);
+    expect(
+      filters.find((f) => f.statRef === "+# total to Attributes")?.disabled,
+    ).toBe(true);
+    expect(
+      filters.find((f) => f.statRef === "#% total Elemental Resistance")
+        ?.disabled,
+    ).toBe(true);
+  });
+
+  it("checks weighted-sum rarity, flat phys attack, flat ele attack pseudo, attributes, and resists on a rare Gold Ring", () => {
+    const { filters } = parseFilters(`Item Class: Rings
+Rarity: Rare
+Sol Band
+Gold Ring
+--------
+Requires: Level 60
+--------
+Item Level: 81
+--------
+{ Implicit Modifier — Rarity }
+12(6-15)% increased Rarity of Items found
+--------
+{ Prefix Modifier "Flaring" (Tier: 2) — Damage, Physical, Attack }
+Adds 12(10-14) to 22(18-26) Physical Damage to Attacks
+{ Prefix Modifier "Incinerating" (Tier: 2) — Damage, Elemental, Fire, Attack }
+Adds 15(12-18) to 28(24-32) Fire damage to Attacks
+{ Prefix Modifier "Dragon's" (Tier: 2) — Rarity }
+24(20-25)% increased Rarity of Items found
+{ Suffix Modifier "of the Titan" (Tier: 2) — Attribute }
++28(25-30) to Strength
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++36(32-40)% to Fire Resistance
+{ Suffix Modifier "of Light" (Tier: 5) }
+15% increased Light Radius
+`);
+
+    const byId = (id: string) => filters.find((f) => f.tradeId[0] === id);
+    const byRef = (ref: string) => filters.find((f) => f.statRef === ref);
+
+    expect(byId("item.total_item_rarity")?.disabled).toBe(false);
+    expect(byId("item.total_item_rarity")?.roll?.value).toBe(36);
+    expect(
+      filters
+        .filter((f) => f.statRef === "#% increased Rarity of Items found")
+        .every((f) => f.disabled && f.hidden === undefined),
+    ).toBe(true);
+
+    expect(
+      byRef("Adds # to # Physical Damage to Attacks")?.disabled,
+    ).toBe(false);
+    expect(byId("item.elemental_attack_damage")?.disabled).toBe(false);
+    expect(byRef("+# total to Attributes")?.disabled).toBe(false);
+    expect(byRef("#% total Elemental Resistance")?.disabled).toBe(false);
+    expect(byRef("#% increased Light Radius")?.disabled).toBe(true);
+  });
+
+  it("does not auto-select Iron Ring implicit flat phys or Solar Amulet implicit Spirit", () => {
+    const { filters: ringFilters } = parseFilters(`Item Class: Rings
+Rarity: Rare
+Grim Loop
+Iron Ring
+--------
+Requires: Level 10
+--------
+Item Level: 75
+--------
+{ Implicit Modifier — Physical, Attack }
+Adds 1 to 4 Physical Damage to Attacks
+--------
+{ Suffix Modifier "of the Volcano" (Tier: 3) — Elemental, Fire, Resistance }
++25% to Fire Resistance
+`);
+    const ironImplicit = ringFilters.find(
+      (f) =>
+        f.statRef === "Adds # to # Physical Damage to Attacks" &&
+        f.tag === FilterTag.Implicit,
+    );
+    expect(ironImplicit?.disabled).toBe(true);
+
+    const { filters: amuletFilters } = parseFilters(`Item Class: Amulets
+Rarity: Rare
+Sun Collar
+Solar Amulet
+--------
+Requires: Level 40
+--------
+Item Level: 80
+--------
+{ Implicit Modifier — Spirit }
++15(10-15) to Spirit
+--------
+{ Suffix Modifier "of the Volcano" (Tier: 3) — Elemental, Fire, Resistance }
++25% to Fire Resistance
+`);
+    const solarImplicit = amuletFilters.find(
+      (f) => f.statRef === "# to Spirit" && f.tag === FilterTag.Implicit,
+    );
+    expect(solarImplicit?.disabled).toBe(true);
+  });
+
+  it("checks explicit Spirit, +Skills, and weighted-sum rarity on a rare Amulet, but keeps veiled Amulet unchecked", () => {
+    const amuletText = `Item Class: Amulets
+Rarity: Rare
+Storm Torc
+Amber Amulet
+--------
+Requires: Level 60
+--------
+Item Level: 82
+--------
+{ Implicit Modifier — Attribute }
++15(10-15) to Strength
+--------
+{ Prefix Modifier "Commander's" (Tier: 2) — Spirit }
++42(36-45) to Spirit
+{ Prefix Modifier "Dragon's" (Tier: 2) — Rarity }
+25(20-30)% increased Rarity of Items found
+{ Suffix Modifier "of the Brutal" (Tier: 1) — Attack, Gem }
++3 to Level of all Melee Skills
+`;
+    const { filters } = parseFilters(amuletText);
+    expect(
+      filters.find(
+        (f) => f.statRef === "# to Spirit" && f.tag === FilterTag.Explicit,
+      )?.disabled,
+    ).toBe(false);
+    expect(
+      filters.find(
+        (f) =>
+          f.statRef === "# to Level of all Melee Skills" &&
+          f.tag === FilterTag.Explicit,
+      )?.disabled,
+    ).toBe(false);
+    expect(
+      filters.find((f) => f.tradeId[0] === "item.total_item_rarity")?.disabled,
+    ).toBe(false);
+
+    const { filters: veiledFilters } = parseFilters(amuletText, (item) => {
+      item.isVeiled = true;
+    });
+    expect(
+      veiledFilters.find(
+        (f) => f.statRef === "# to Spirit" && f.tag === FilterTag.Explicit,
+      )?.disabled,
+    ).toBe(true);
+    expect(
+      veiledFilters.find(
+        (f) =>
+          f.statRef === "# to Level of all Melee Skills" &&
+          f.tag === FilterTag.Explicit,
+      )?.disabled,
+    ).toBe(true);
+    expect(
+      veiledFilters.find((f) => f.tradeId[0] === "item.total_item_rarity")
+        ?.disabled,
+    ).toBe(true);
+  });
+
+  it("checks EV/ES, Spirit, resists, attributes, and life on a rare Body Armour while leaving augments unchecked", () => {
+    const { filters } = parseFilters(`Item Class: Body Armours
+Rarity: Rare
+Dusk Vest
+Adorned Coat
+--------
+Quality: +20% (augmented)
+Evasion Rating: 850 (augmented)
+Energy Shield: 310 (augmented)
+--------
+Requires: Level 65, 80 Dex, 80 Int
+--------
+Sockets: S
+--------
+Item Level: 82
+--------
+18% increased Armour, Evasion and Energy Shield (rune)
+10% increased Rarity of Items found (rune)
+--------
+{ Prefix Modifier "Strong" (Tier: 2) — Life }
++110(100-119) to maximum Life
+{ Prefix Modifier "Commander's" (Tier: 2) — Spirit }
++45(40-50) to Spirit
+{ Suffix Modifier "of the Titan" (Tier: 2) — Attribute }
++26(25-30) to Strength
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++38(32-40)% to Fire Resistance
+`);
+
+    expect(
+      filters.find((f) => f.tradeId[0] === "item.evasion_rating")?.disabled,
+    ).toBe(false);
+    expect(
+      filters.find((f) => f.tradeId[0] === "item.energy_shield")?.disabled,
+    ).toBe(false);
+    expect(
+      filters.find(
+        (f) => f.statRef === "# to Spirit" && f.tag === FilterTag.Explicit,
+      )?.disabled,
+    ).toBe(false);
+    expect(
+      filters.find((f) => f.statRef === "#% total Elemental Resistance")
+        ?.disabled,
+    ).toBe(false);
+    expect(
+      filters.find((f) => f.statRef === "+# total to Attributes")?.disabled,
+    ).toBe(false);
+    expect(
+      filters.find((f) => f.statRef === "+# total maximum Life")?.disabled,
+    ).toBe(false);
+    const armourAugments = filters.filter((f) => f.tag === FilterTag.Augment);
+    expect(armourAugments.length).toBeGreaterThan(0);
+    expect(armourAugments.every((f) => f.disabled)).toBe(true);
+  });
+
+  it("checks Armour, flat phys attack, and flat ele attack pseudo on rare Gloves while leaving rarity unchecked", () => {
+    const { filters } = parseFilters(`Item Class: Gloves
+Rarity: Rare
+Iron Grip
+Adorned Gloves
+--------
+Quality: +20% (augmented)
+Armour: 420 (augmented)
+--------
+Requires: Level 65, 80 Str
+--------
+Item Level: 82
+--------
+{ Prefix Modifier "Flaring" (Tier: 2) — Damage, Physical, Attack }
+Adds 10(8-12) to 18(15-22) Physical Damage to Attacks
+{ Prefix Modifier "Incinerating" (Tier: 2) — Damage, Elemental, Fire, Attack }
+Adds 14(12-16) to 24(20-28) Fire damage to Attacks
+{ Suffix Modifier "of Plunder" (Tier: 2) — Rarity }
+20(18-24)% increased Rarity of Items found
+`);
+
+    expect(filters.find((f) => f.tradeId[0] === "item.armour")?.disabled).toBe(
+      false,
+    );
+    expect(
+      filters.find(
+        (f) =>
+          f.statRef === "Adds # to # Physical Damage to Attacks" &&
+          f.tag === FilterTag.Explicit,
+      )?.disabled,
+    ).toBe(false);
+    expect(
+      filters.find((f) => f.tradeId[0] === "item.elemental_attack_damage")
+        ?.disabled,
+    ).toBe(false);
+    expect(
+      filters.find((f) => f.tradeId[0] === "item.total_item_rarity")?.disabled,
+    ).toBe(true);
+  });
+
+  it("checks +Skills on Wand, Staff, Sceptre, and Focus, Spirit on Sceptre, ES/Res/Attr on Focus, and suppresses weapon pseudos", () => {
+    const { filters: wandFilters } = parseFilters(`Item Class: Wands
+Rarity: Rare
+Storm Branch
+Withered Wand
+--------
+Requires: Level 70, 110 Int
+--------
+Sockets: S
+--------
+Item Level: 82
+--------
++20 to Intelligence (rune)
+10% increased Rarity of Items found (rune)
+--------
+{ Suffix Modifier "of the Magus" (Tier: 1) — Caster, Gem }
++4 to Level of all Spell Skills
+{ Suffix Modifier "of the Titan" (Tier: 2) — Attribute }
++25 to Strength
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++30% to Fire Resistance
+{ Prefix Modifier "Strong" (Tier: 2) — Life }
++70 to maximum Life
+`);
+    expect(
+      wandFilters.find(
+        (f) =>
+          f.statRef === "# to Level of all Spell Skills" &&
+          f.tag === FilterTag.Explicit,
+      )?.disabled,
+    ).toBe(false);
+    expect(
+      wandFilters.find((f) => f.statRef === "+# total to Attributes")?.disabled,
+    ).toBe(true);
+    expect(
+      wandFilters.find((f) => f.statRef === "#% total Elemental Resistance")
+        ?.disabled,
+    ).toBe(true);
+    expect(
+      wandFilters.find((f) => f.statRef === "+# total maximum Life")?.disabled,
+    ).toBe(true);
+    const wandAugments = wandFilters.filter((f) => f.tag === FilterTag.Augment);
+    expect(wandAugments.length).toBeGreaterThan(0);
+    expect(wandAugments.every((f) => f.disabled)).toBe(true);
+
+    const { filters: staffFilters } = parseFilters(`Item Class: Staves
+Rarity: Rare
+Rune Spire
+Ashen Staff
+--------
+Requires: Level 70, 120 Int
+--------
+Item Level: 82
+--------
+{ Suffix Modifier "of the Magus" (Tier: 1) — Caster, Gem }
++6 to Level of all Fire Spell Skills
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++35% to Fire Resistance
+`);
+    expect(
+      staffFilters.find(
+        (f) =>
+          f.statRef === "# to Level of all Fire Spell Skills" &&
+          f.tag === FilterTag.Explicit,
+      )?.disabled,
+    ).toBe(false);
+    expect(
+      staffFilters.find((f) => f.statRef === "#% total Elemental Resistance")
+        ?.disabled,
+    ).toBe(true);
+
+    const { filters: sceptreFilters } = parseFilters(`Item Class: Sceptres
+Rarity: Rare
+Soul Rod
+Rattling Sceptre
+--------
+Spirit: 135 (augmented)
+--------
+Requires: Level 70, 90 Str, 90 Int
+--------
+Item Level: 82
+--------
+{ Prefix Modifier "Commander's" (Tier: 2) — Spirit }
+35% increased Spirit
+{ Suffix Modifier "of the Shepherd" (Tier: 1) — Minion, Gem }
++4 to Level of all Minion Skills
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++30% to Fire Resistance
+`);
+    expect(
+      sceptreFilters.find((f) => f.tradeId[0] === "item.spirit")?.disabled,
+    ).toBe(false);
+    expect(
+      sceptreFilters.find(
+        (f) =>
+          f.statRef === "# to Level of all Minion Skills" &&
+          f.tag === FilterTag.Explicit,
+      )?.disabled,
+    ).toBe(false);
+    expect(
+      sceptreFilters.find((f) => f.statRef === "#% total Elemental Resistance")
+        ?.disabled,
+    ).toBe(true);
+
+    const { filters: focusFilters } = parseFilters(`Item Class: Foci
+Rarity: Rare
+Mind Ward
+Crystal Focus
+--------
+Quality: +20% (augmented)
+Energy Shield: 350 (augmented)
+--------
+Requires: Level 70, 110 Int
+--------
+Item Level: 82
+--------
+{ Suffix Modifier "of the Magus" (Tier: 1) — Caster, Gem }
++2 to Level of all Spell Skills
+{ Suffix Modifier "of the Titan" (Tier: 2) — Attribute }
++24 to Strength
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++32% to Fire Resistance
+`);
+    expect(
+      focusFilters.find((f) => f.tradeId[0] === "item.energy_shield")?.disabled,
+    ).toBe(false);
+    expect(
+      focusFilters.find(
+        (f) =>
+          f.statRef === "# to Level of all Spell Skills" &&
+          f.tag === FilterTag.Explicit,
+      )?.disabled,
+    ).toBe(false);
+    expect(
+      focusFilters.find((f) => f.statRef === "+# total to Attributes")?.disabled,
+    ).toBe(false);
+    expect(
+      focusFilters.find((f) => f.statRef === "#% total Elemental Resistance")
+        ?.disabled,
+    ).toBe(false);
+  });
+});
+
+describe("fork config migration", () => {
+  it("resets defaultAllSelected to false when forkConfigVersion is missing", async () => {
+    const actualConfig =
+      await vi.importActual<typeof ConfigModule>("@/web/Config");
+    const legacy = actualConfig.defaultConfig();
+    delete legacy.forkConfigVersion;
+    const pc = legacy.widgets.find(
+      (w) => w.wmType === "price-check",
+    ) as PriceCheckWidget;
+    pc.defaultAllSelected = true;
+
+    const upgraded = actualConfig.__testExports.upgradeConfig(legacy);
+    const upgradedPc = upgraded.widgets.find(
+      (w) => w.wmType === "price-check",
+    ) as PriceCheckWidget;
+
+    expect(upgraded.forkConfigVersion).toBe(1);
+    expect(upgradedPc.defaultAllSelected).toBe(false);
+  });
+
+  it("preserves defaultAllSelected when forkConfigVersion is already 1", async () => {
+    const actualConfig =
+      await vi.importActual<typeof ConfigModule>("@/web/Config");
+    const current = actualConfig.defaultConfig();
+    current.forkConfigVersion = 1;
+    const pc = current.widgets.find(
+      (w) => w.wmType === "price-check",
+    ) as PriceCheckWidget;
+    pc.defaultAllSelected = true;
+
+    const upgraded = actualConfig.__testExports.upgradeConfig(current);
+    const upgradedPc = upgraded.widgets.find(
+      (w) => w.wmType === "price-check",
+    ) as PriceCheckWidget;
+
+    expect(upgraded.forkConfigVersion).toBe(1);
+    expect(upgradedPc.defaultAllSelected).toBe(true);
+  });
+});

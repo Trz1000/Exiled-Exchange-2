@@ -18,6 +18,8 @@ import { ModifierType, StatSource } from "@/parser/modifiers";
 import {
   ELEMENTAL_ATTACK_DAMAGE_PSEUDO_REF,
   filterPseudo,
+  ITEM_RARITY_PSEUDO_REF,
+  ITEM_RARITY_REF,
 } from "@/web/price-check/filters/pseudo";
 import { resolveFirstStatRef } from "@/assets/data";
 
@@ -396,5 +398,122 @@ describe("flat elemental damage to attacks trade query", () => {
       value: { min: 30, max: undefined },
       disabled: false,
     });
+  });
+});
+
+describe("weighted-sum item rarity trade query", () => {
+  const implicitRarityId = "implicit.stat_3917489142";
+  const explicitRarityId = "explicit.stat_3917489142";
+  const enchantRarityId = "enchant.stat_3917489142";
+
+  function makeRaritySource(value: number, type: ModifierType): StatSource {
+    const stat = resolveFirstStatRef(ITEM_RARITY_REF);
+    return {
+      contributes: { value, min: value, max: value },
+      modifier: {
+        info: { type, tags: [] },
+        stats: [],
+      },
+      stat: {
+        stat,
+        translation: stat.matchers[0],
+        roll: { unscalable: false, dp: false, value, min: value, max: value },
+      },
+    };
+  }
+
+  beforeEach(async () => {
+    setupTests();
+    await init("en");
+  });
+
+  it("emits a weight group across implicit, explicit, and enchant rarity with weight 1 each", () => {
+    const item = {
+      ...createTestItem(),
+      rarity: ItemRarity.Rare,
+      category: ItemCategory.Ring,
+    };
+    const filters = createFilters(item, createTestCreateOptions());
+    const stat: StatFilter = {
+      tradeId: ["item.total_item_rarity"],
+      statRef: ITEM_RARITY_PSEUDO_REF,
+      text: ITEM_RARITY_PSEUDO_REF,
+      tag: FilterTag.Pseudo,
+      sources: [
+        makeRaritySource(12, ModifierType.Implicit),
+        makeRaritySource(25, ModifierType.Explicit),
+      ],
+      roll: {
+        value: 37,
+        min: 33,
+        max: 40,
+        default: { min: 33, max: 40 },
+        dp: false,
+        isNegated: false,
+      },
+      disabled: false,
+    };
+
+    const body = createTradeRequest(filters, [stat], item);
+
+    expect(body.query.stats).toHaveLength(2);
+    expect(body.query.stats[0].filters).toHaveLength(0);
+    expect(body.query.stats[1]).toEqual({
+      type: "weight",
+      value: { min: 33, max: 40 },
+      disabled: false,
+      filters: [
+        { id: implicitRarityId, value: { weight: 1 }, disabled: false },
+        { id: explicitRarityId, value: { weight: 1 }, disabled: false },
+        { id: enchantRarityId, value: { weight: 1 }, disabled: false },
+      ],
+    });
+  });
+
+  it("omits the weight group when disabled and allows individual explicit/implicit rarity filters", () => {
+    const item = {
+      ...createTestItem(),
+      rarity: ItemRarity.Rare,
+      category: ItemCategory.Amulet,
+    };
+    const filters = createFilters(item, createTestCreateOptions());
+    const rarityStat = resolveFirstStatRef(ITEM_RARITY_REF);
+    const ctx = {
+      item,
+      searchInRange: 0,
+      filters: [] as StatFilter[],
+      statsByType: [
+        {
+          stat: rarityStat,
+          type: ModifierType.Implicit,
+          sources: [makeRaritySource(10, ModifierType.Implicit)],
+        },
+        {
+          stat: rarityStat,
+          type: ModifierType.Explicit,
+          sources: [makeRaritySource(24, ModifierType.Explicit)],
+        },
+      ],
+    };
+
+    filterPseudo(ctx);
+    ctx.filters[0].disabled = true;
+    ctx.filters[1].disabled = false;
+
+    const body = createTradeRequest(filters, ctx.filters, item);
+
+    expect(body.query.stats).toHaveLength(1);
+    expect(body.query.stats[0].filters).toEqual([
+      {
+        id: explicitRarityId,
+        value: { min: 24, max: undefined },
+        disabled: false,
+      },
+      {
+        id: implicitRarityId,
+        value: { min: 10, max: undefined },
+        disabled: true,
+      },
+    ]);
   });
 });

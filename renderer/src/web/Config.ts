@@ -128,6 +128,7 @@ export enum TipsFrequency {
 
 export interface Config {
   configVersion: number;
+  forkConfigVersion?: number;
   leagueId?: string;
   overlayKey: string;
   overlayBackground: string;
@@ -161,6 +162,7 @@ export interface Config {
 
 export const defaultConfig = (): Config => ({
   configVersion: 37,
+  forkConfigVersion: 1,
   overlayKey: "Shift + Space",
   overlayBackground: "rgba(129, 139, 149, 0.15)",
   overlayBackgroundClose: true,
@@ -712,10 +714,26 @@ function upgradeConfig(_config: Config): Config {
     config.configVersion = 37;
   }
 
+  if ((config.forkConfigVersion ?? 0) < 1) {
+    const priceCheck = config.widgets.find(
+      (w) => w.wmType === "price-check",
+    ) as widget.PriceCheckWidget | undefined;
+    if (priceCheck) {
+      priceCheck.defaultAllSelected = false;
+    }
+    config.forkConfigVersion = 1;
+  }
+
   /* eslint-enable */
 
   return config as unknown as Config;
 }
+
+// Disable since this is export for tests
+// eslint-disable-next-line @typescript-eslint/naming-convention
+export const __testExports = {
+  upgradeConfig,
+};
 
 function getConfigForHost(): HostConfig {
   const actions: ShortcutAction[] = [];

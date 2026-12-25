@@ -35,7 +35,10 @@ import {
 } from "@/web/background/Prices";
 import { getCurrencyDetailsId } from "../trends/getDetailsId";
 import { areaLevelByAscendancyPoints } from "../filters/create-item-filters";
-import { ELEMENTAL_ATTACK_DAMAGE_REFS } from "../filters/pseudo";
+import {
+  ELEMENTAL_ATTACK_DAMAGE_REFS,
+  ITEM_RARITY_REF,
+} from "../filters/pseudo";
 
 export const CATEGORY_TO_TRADE_ID = new Map([
   [ItemCategory.Map, "map"],
@@ -270,7 +273,7 @@ interface FilterRange {
 }
 
 interface TradeStatFilterGroup {
-  type: "and" | "if" | "count" | "not";
+  type: "and" | "if" | "count" | "not" | "weight";
   value?: FilterRange;
   filters: Array<{
     id: string;
@@ -278,6 +281,7 @@ interface TradeStatFilterGroup {
       min?: number;
       max?: number;
       option?: number | string;
+      weight?: number;
     };
     disabled?: boolean;
   }>;
@@ -1212,6 +1216,9 @@ export function createTradeRequest(
         break;
       case "item.elemental_attack_damage":
         query.stats.push(...buildElementalAttackDamageFilters(stat));
+        break;
+      case "item.total_item_rarity":
+        query.stats.push(buildTotalItemRarityFilter(stat));
         break;
     }
   }
@@ -2227,6 +2234,26 @@ function buildElementalAttackDamageFilters(
       value: { min },
     })),
   }));
+}
+
+function buildTotalItemRarityFilter(stat: StatFilter): TradeStatFilterGroup {
+  const rarityStat = resolveFirstStatRef(ITEM_RARITY_REF);
+  const weightIds = [
+    rarityStat.trade.ids[ModifierType.Implicit]?.[0],
+    rarityStat.trade.ids[ModifierType.Explicit]?.[0],
+    rarityStat.trade.ids[ModifierType.Enchant]?.[0],
+  ].filter((id): id is string => Boolean(id));
+
+  return {
+    type: "weight",
+    value: { ...getMinMax(stat.roll) },
+    disabled: stat.disabled,
+    filters: weightIds.map((id) => ({
+      id,
+      value: { weight: 1 },
+      disabled: false,
+    })),
+  };
 }
 
 // Disable since this is export for tests

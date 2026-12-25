@@ -6,9 +6,11 @@ import {
   __testExports,
   ELEMENTAL_ATTACK_DAMAGE_PSEUDO_REF,
   filterPseudo,
+  ITEM_RARITY_PSEUDO_REF,
+  ITEM_RARITY_REF,
 } from "@/web/price-check/filters/pseudo";
 import { FiltersCreationContext } from "@/web/price-check/filters/create-stat-filters";
-import { ItemRarity, ParsedItem } from "@/parser";
+import { ItemCategory, ItemRarity, ParsedItem } from "@/parser";
 import { FilterTag } from "@/web/price-check/filters/interfaces";
 
 describe("filterPseudoSources", () => {
@@ -626,6 +628,221 @@ describe("filterPseudo", () => {
         ),
       ).toBeUndefined();
       expect(ctx.statsByType).toHaveLength(1);
+    });
+  });
+
+  describe("weighted-sum item rarity pseudo", () => {
+    it("combines implicit, explicit, and enchant rarity, excludes augments, and places individuals unchecked below", () => {
+      const ctx: FiltersCreationContext = {
+        item: {
+          info: { refName: "Gold Ring" },
+          rarity: ItemRarity.Rare,
+          category: ItemCategory.Ring,
+        } as ParsedItem,
+        searchInRange: 10,
+        filters: [],
+        statsByType: [
+          createStatHelper(ITEM_RARITY_REF, 12, ModifierType.Implicit, {
+            min: 6,
+            max: 15,
+          }),
+          createStatHelper(ITEM_RARITY_REF, 22, ModifierType.Explicit, {
+            min: 18,
+            max: 24,
+          }),
+          createStatHelper(ITEM_RARITY_REF, 8, ModifierType.Enchant, {
+            min: 8,
+            max: 8,
+          }),
+          createStatHelper(ITEM_RARITY_REF, 10, ModifierType.Augment),
+          createStatHelper(ITEM_RARITY_REF, 7, ModifierType.AddedAugment),
+        ],
+      };
+
+      filterPseudo(ctx);
+
+      const pseudoIdx = ctx.filters.findIndex(
+        (f) => f.tradeId[0] === "item.total_item_rarity",
+      );
+      expect(pseudoIdx).toBe(0);
+      const pseudoFilter = ctx.filters[pseudoIdx];
+      expect(pseudoFilter.statRef).toBe(ITEM_RARITY_PSEUDO_REF);
+      expect(pseudoFilter.tag).toBe(FilterTag.Pseudo);
+      expect(pseudoFilter.disabled).toBe(false);
+      expect(pseudoFilter.hidden).toBeUndefined();
+      expect(pseudoFilter.roll?.value).toBe(42);
+      expect(pseudoFilter.roll?.min).toBe(37);
+      expect(pseudoFilter.sources).toHaveLength(3);
+
+      const individuals = ctx.filters.slice(pseudoIdx + 1);
+      expect(individuals).toHaveLength(3);
+      expect(individuals.map((f) => [f.tag, f.roll?.value, f.disabled])).toEqual([
+        [FilterTag.Explicit, 22, true],
+        [FilterTag.Implicit, 12, true],
+        [FilterTag.Enchant, 8, true],
+      ]);
+      expect(individuals.every((f) => f.hidden === undefined)).toBe(true);
+      expect(
+        ctx.statsByType.map((s) => s.type),
+      ).toEqual([ModifierType.Augment, ModifierType.AddedAugment]);
+    });
+
+    it("auto-selects weighted-sum rarity on Ring and Amulet, leaves unchecked on Helmet, Gloves, Boots, and Weapon", () => {
+      for (const category of [ItemCategory.Ring, ItemCategory.Amulet]) {
+        const ctx: FiltersCreationContext = {
+          item: {
+            info: { refName: category },
+            rarity: ItemRarity.Rare,
+            category,
+          } as ParsedItem,
+          searchInRange: 0,
+          filters: [],
+          statsByType: [createStatHelper(ITEM_RARITY_REF, 20)],
+        };
+        filterPseudo(ctx);
+        const rarity = ctx.filters.find(
+          (f) => f.tradeId[0] === "item.total_item_rarity",
+        );
+        expect(rarity?.disabled).toBe(false);
+      }
+
+      for (const category of [
+        ItemCategory.Helmet,
+        ItemCategory.Gloves,
+        ItemCategory.Boots,
+        ItemCategory.Dagger,
+      ]) {
+        const ctx: FiltersCreationContext = {
+          item: {
+            info: { refName: category },
+            rarity: ItemRarity.Rare,
+            category,
+          } as ParsedItem,
+          searchInRange: 0,
+          filters: [],
+          statsByType: [createStatHelper(ITEM_RARITY_REF, 20)],
+        };
+        filterPseudo(ctx);
+        const rarity = ctx.filters.find(
+          (f) => f.tradeId[0] === "item.total_item_rarity",
+        );
+        expect(rarity?.disabled).toBe(true);
+      }
+    });
+
+    it("skips weighted-sum rarity on Unique items, Maps, and Tablets, and when total <= 0", () => {
+      for (const item of [
+        {
+          info: { refName: "Unique Ring" },
+          rarity: ItemRarity.Unique,
+          category: ItemCategory.Ring,
+        },
+        {
+          info: { refName: "Waystone" },
+          rarity: ItemRarity.Rare,
+          category: ItemCategory.Map,
+        },
+        {
+          info: { refName: "Tablet" },
+          rarity: ItemRarity.Rare,
+          category: ItemCategory.Tablet,
+        },
+      ] as ParsedItem[]) {
+        const ctx: FiltersCreationContext = {
+          item,
+          searchInRange: 0,
+          filters: [],
+          statsByType: [createStatHelper(ITEM_RARITY_REF, 20)],
+        };
+        filterPseudo(ctx);
+        expect(
+          ctx.filters.find((f) => f.tradeId[0] === "item.total_item_rarity"),
+        ).toBeUndefined();
+        expect(ctx.statsByType).toHaveLength(1);
+      }
+
+      const zeroCtx: FiltersCreationContext = {
+        item: {
+          info: { refName: "Gold Ring" },
+          rarity: ItemRarity.Rare,
+          category: ItemCategory.Ring,
+        } as ParsedItem,
+        searchInRange: 0,
+        filters: [],
+        statsByType: [createStatHelper(ITEM_RARITY_REF, -5)],
+      };
+      filterPseudo(zeroCtx);
+      expect(
+        zeroCtx.filters.find((f) => f.tradeId[0] === "item.total_item_rarity"),
+      ).toBeUndefined();
+      expect(zeroCtx.statsByType).toHaveLength(1);
+    });
+  });
+
+  describe("weapon pseudo suppression", () => {
+    it("disables resistance, chaos res, attribute, life, movement speed, and elemental attack pseudos on weapons", () => {
+      for (const category of [ItemCategory.Dagger, ItemCategory.Wand]) {
+        const ctx: FiltersCreationContext = {
+          item: {
+            info: { refName: category },
+            rarity: ItemRarity.Rare,
+            category,
+          } as ParsedItem,
+          searchInRange: 0,
+          filters: [],
+          statsByType: [
+            createStatHelper(FireResRef, 25),
+            createStatHelper("#% to Chaos Resistance", 18),
+            createStatHelper(StrengthRef, 20),
+            createStatHelper(MaxLifeRef, 60),
+            createStatHelper(MovementSpeedRef, 10),
+            createStatHelper(FireAttackRef, 15),
+          ],
+        };
+
+        filterPseudo(ctx);
+
+        expect(ctx.filters.length).toBeGreaterThan(0);
+        expect(ctx.filters.every((f) => f.disabled)).toBe(true);
+      }
+    });
+
+    it("keeps pseudos enabled on armours, rings, and amulets", () => {
+      for (const category of [
+        ItemCategory.BodyArmour,
+        ItemCategory.Ring,
+        ItemCategory.Amulet,
+      ]) {
+        const ctx: FiltersCreationContext = {
+          item: {
+            info: { refName: category },
+            rarity: ItemRarity.Rare,
+            category,
+          } as ParsedItem,
+          searchInRange: 0,
+          filters: [],
+          statsByType: [
+            createStatHelper(FireResRef, 25),
+            createStatHelper("#% to Chaos Resistance", 18),
+            createStatHelper(StrengthRef, 20),
+            createStatHelper(MaxLifeRef, 60),
+            createStatHelper(MovementSpeedRef, 10),
+            createStatHelper(FireAttackRef, 15),
+          ],
+        };
+
+        filterPseudo(ctx);
+
+        const enabledRefs = ctx.filters
+          .filter((f) => !f.disabled)
+          .map((f) => f.statRef);
+        expect(enabledRefs).toContain("#% total Elemental Resistance");
+        expect(enabledRefs).toContain("#% total to Chaos Resistance");
+        expect(enabledRefs).toContain("+# total to Attributes");
+        expect(enabledRefs).toContain("+# total maximum Life");
+        expect(enabledRefs).toContain(MovementSpeedRef);
+        expect(enabledRefs).toContain(ELEMENTAL_ATTACK_DAMAGE_PSEUDO_REF);
+      }
     });
   });
 });

@@ -9,13 +9,18 @@ import {
   QUALITY_STATS,
 } from "@/parser/calc-q20";
 import { Stat, stat, StatBetter } from "@/assets/data";
-import { ARMOUR, WEAPON, ItemCategory } from "@/parser/meta";
+import { ARMOUR, MARTIAL_WEAPON, WEAPON } from "@/parser/meta";
 import { ParsedItem, ItemRarity } from "@/parser";
 import {
   normalizeUniquePropertyFilter,
   shouldKeepArmourProps,
 } from "../runeforged-rules";
-import { ModifierType, StatRoll, StatSource } from "@/parser/modifiers";
+import {
+  INTERNAL_AUGMENT_TYPES,
+  ModifierType,
+  StatRoll,
+  StatSource,
+} from "@/parser/modifiers";
 import {
   FilterTag,
   INTERNAL_TRADE_IDS,
@@ -363,7 +368,10 @@ function weaponProps(ctx: FiltersCreationContext) {
           roll: attackSpeed.roll,
           sources: attackSpeed.sources,
           dp: true,
-          disabled: true,
+          disabled: !(
+            isPdpsImportant(item) &&
+            hasPositiveNonAugmentSource(attackSpeed.sources)
+          ),
         },
         ctx,
       ),
@@ -388,7 +396,10 @@ function weaponProps(ctx: FiltersCreationContext) {
           roll: critChance.roll,
           sources: critChance.sources,
           dp: 2 as unknown as boolean,
-          disabled: true,
+          disabled: !(
+            isPdpsImportant(item) &&
+            hasPositiveNonAugmentSource(critChance.sources)
+          ),
         },
         ctx,
       ),
@@ -478,23 +489,15 @@ function isSingleAttrArmour(item: ParsedItem) {
 }
 
 function isPdpsImportant(item: ParsedItem) {
-  switch (item.category) {
-    case ItemCategory.OneHandedAxe:
-    case ItemCategory.TwoHandedAxe:
-    case ItemCategory.OneHandedSword:
-    case ItemCategory.TwoHandedSword:
-    case ItemCategory.OneHandedMace:
-    case ItemCategory.TwoHandedMace:
-    case ItemCategory.Bow:
-    case ItemCategory.Warstaff:
-    case ItemCategory.Crossbow:
-    case ItemCategory.Spear:
-    case ItemCategory.Flail:
-    case ItemCategory.Trap:
-      return true;
-    default:
-      return false;
-  }
+  return Boolean(item.category && MARTIAL_WEAPON.has(item.category));
+}
+
+function hasPositiveNonAugmentSource(sources: StatSource[]): boolean {
+  return sources.some(
+    (s) =>
+      !INTERNAL_AUGMENT_TYPES.has(s.modifier.info.type) &&
+      (s.stat.roll == null || s.stat.roll.value > 0),
+  );
 }
 
 export function propToFilter(

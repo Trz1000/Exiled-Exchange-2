@@ -50,6 +50,7 @@
     "physical_dps": "Physical DPS: {0}",
     "elemental_dps": "Elemental DPS: {0}",
     "elemental_attack_damage": "Adds {0} total Elemental damage to Attacks",
+    "total_item_rarity": "{0}% total increased Rarity of Items found",
     "crit": "Critical Hit Chance: {0}%",
     "aps": "Attacks per Second: {0}",
     "spirit": "Spirit: {0}",

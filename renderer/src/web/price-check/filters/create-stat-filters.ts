@@ -184,6 +184,16 @@ export function createExactStatFilters(
       filter.roll!.default.min = filter.roll!.value;
       filter.roll!.default.max = filter.roll!.value;
     }
+
+    if (
+      filter.tag === FilterTag.Skill &&
+      filter.roll &&
+      shouldKeepGrantedSkillFilter(ctx.item)
+    ) {
+      filter.roll.min = filter.roll.value;
+      filter.roll.max = undefined;
+      filter.roll.default.min = filter.roll.value;
+    }
   }
 
   // fractured but no mods are actually fractured
@@ -743,10 +753,18 @@ export function finalFilterTweaks(ctx: FiltersCreationContext) {
         filter.hidden = "filters.hide_for_crafting";
       }
     } else if (filter.tag === FilterTag.Skill && filter.roll) {
-      // TODO: enable ilvl for these guys if over 80 i think
-      filter.disabled = filter.roll.value < 19;
-      if (filter.disabled) {
-        filter.hidden = "filters.hide_not_max_level";
+      if (shouldKeepGrantedSkillFilter(ctx.item)) {
+        filter.disabled = false;
+        filter.hidden = undefined;
+        filter.roll.min = filter.roll.value;
+        filter.roll.max = undefined;
+        filter.roll.default.min = filter.roll.value;
+      } else {
+        // TODO: enable ilvl for these guys if over 80 i think
+        filter.disabled = filter.roll.value < 19;
+        if (filter.disabled) {
+          filter.hidden = "filters.hide_not_max_level";
+        }
       }
     }
     if (ctx.item.category === ItemCategory.Map) {
@@ -945,6 +963,13 @@ function showHasEmptyModifier(ctx: FiltersCreationContext):
   }
 
   return false;
+}
+
+function shouldKeepGrantedSkillFilter(item: ParsedItem): boolean {
+  return (
+    item.category === ItemCategory.Amulet &&
+    item.rarity !== ItemRarity.Unique
+  );
 }
 
 function enableAllFilters(filters: StatFilter[]) {

@@ -122,7 +122,8 @@ import "tippy.js/dist/tippy.css";
 import { AppConfig } from "@/web/Config";
 import { ItemCategory } from "@/parser";
 import TooltipItem from "./TooltipItem.vue";
-import { GEM, GRANTS_REAL_SKILL } from "@/parser/meta";
+import { GEM, GRANTS_REAL_SKILL, SKILL_GRANTING_AMULETS } from "@/parser/meta";
+import { ModifierType } from "@/parser/modifiers";
 
 export default defineComponent({
   name: "TradeItem",
@@ -226,7 +227,14 @@ export default defineComponent({
         () => props.item.category && GEM.has(props.item.category),
       ),
       grantsSkill: computed(
-        () => props.item.category && GRANTS_REAL_SKILL.has(props.item.category),
+        () =>
+          Boolean(
+            props.item.category && GRANTS_REAL_SKILL.has(props.item.category),
+          ) ||
+          SKILL_GRANTING_AMULETS.has(props.item.info.refName) ||
+          props.item.statsByType.some(
+            (calc) => calc.type === ModifierType.Skill,
+          ),
       ),
     };
   },

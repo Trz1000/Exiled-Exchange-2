@@ -9,6 +9,7 @@ import {
   CONSUMABLE_CRAFTABLE_ITEM,
   GEM,
   MAGIC_ONLY_OR_UNIQUE_ITEM,
+  SKILL_GRANTING_AMULETS,
   WEAPON,
 } from "@/parser/meta";
 import { maxUsefulItemLevel } from "./common";
@@ -217,7 +218,8 @@ export function createFilters(
       if (
         item.category === ItemCategory.ClusterJewel ||
         item.category === ItemCategory.Charm ||
-        item.category === ItemCategory.SanctumRelic
+        item.category === ItemCategory.SanctumRelic ||
+        SKILL_GRANTING_AMULETS.has(item.info.refName)
       ) {
         disabled = true;
       }

@@ -147,6 +147,12 @@ export const GRANTS_SKILL = new Set([
   ItemCategory.CrestShield,
 ]);
 
+export const SKILL_GRANTING_AMULETS = new Set([
+  "Lament Amulet",
+  "Portent Amulet",
+  "Absent Amulet",
+]);
+
 export const GEM = new Set([
   ItemCategory.Gem,
   ItemCategory.MetaGem,

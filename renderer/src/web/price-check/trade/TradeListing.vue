@@ -147,7 +147,8 @@ import OnlineFilter from "./OnlineFilter.vue";
 import TradeLinks from "./TradeLinks.vue";
 import TradeItem from "./TradeItem.vue";
 import { useTradeApi } from "./trade-api";
-import { GEM, GRANTS_REAL_SKILL } from "@/parser/meta";
+import { GEM, GRANTS_REAL_SKILL, SKILL_GRANTING_AMULETS } from "@/parser/meta";
+import { ModifierType } from "@/parser/modifiers";
 import ItemSumPrice from "@/web/ui/ItemSumPrice.vue";
 import ExtractionValue from "./ExtractionValue.vue";
 
@@ -269,7 +270,14 @@ export default defineComponent({
         () => props.item.category && GEM.has(props.item.category),
       ),
       grantsSkill: computed(
-        () => props.item.category && GRANTS_REAL_SKILL.has(props.item.category),
+        () =>
+          Boolean(
+            props.item.category && GRANTS_REAL_SKILL.has(props.item.category),
+          ) ||
+          SKILL_GRANTING_AMULETS.has(props.item.info.refName) ||
+          props.item.statsByType.some(
+            (calc) => calc.type === ModifierType.Skill,
+          ),
       ),
       isLikelyPriceFixed: computed(() => {
         // if it isn't filling listings it probably is fine

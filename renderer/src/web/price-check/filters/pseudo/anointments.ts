@@ -1,6 +1,6 @@
 import { ModifierType, StatCalculated } from "@/parser/modifiers";
 import { itemIsModifiable, type ParsedItem } from "@/parser";
-import type { StatFilter } from "../interfaces";
+import { FilterTag, type StatFilter } from "../interfaces";
 
 const EMOTIONS = [
   "Diluted Liquid Ire",
@@ -50,17 +50,22 @@ export function decodeOils(calc: StatCalculated): string[] | undefined {
   return decoded;
 }
 
-export function applyAnointmentRules(filters: StatFilter[], item: ParsedItem) {
-  const anointment = filters.find((filter) => filter.oils);
-  if (!anointment) return;
+export function isAnointmentEnchant(filter: StatFilter): boolean {
+  return (
+    filter.oils != null ||
+    (filter.tag === FilterTag.Enchant && filter.statRef === "Allocates #")
+  );
+}
 
-  if (item.talismanTier) {
-    anointment.disabled = false;
-  } else if (itemIsModifiable(item)) {
-    const oils = anointment.oils!;
-    if (!oils.some((oil) => HARDCODED_HIGH_VALUE_OILS.has(oil))) {
-      anointment.hidden = "filters.hide_anointment";
-      anointment.disabled = true;
+export function applyAnointmentRules(filters: StatFilter[], item: ParsedItem) {
+  for (const filter of filters) {
+    if (!isAnointmentEnchant(filter)) continue;
+
+    filter.disabled = true;
+    if (!item.talismanTier && itemIsModifiable(item) && filter.oils) {
+      if (!filter.oils.some((oil) => HARDCODED_HIGH_VALUE_OILS.has(oil))) {
+        filter.hidden = "filters.hide_anointment";
+      }
     }
   }
 }

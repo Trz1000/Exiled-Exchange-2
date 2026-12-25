@@ -1,10 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { init } from "@/assets/data";
 import { parseClipboard } from "@/parser";
-import { initUiModFilters } from "@/web/price-check/filters/create-stat-filters";
+import { createPresets } from "@/web/price-check/filters/create-presets";
+import {
+  createExactStatFilters,
+  initUiModFilters,
+} from "@/web/price-check/filters/create-stat-filters";
 import { FilterTag, StatFilter } from "@/web/price-check/filters/interfaces";
 import type * as ConfigModule from "@/web/Config";
 import type { PriceCheckWidget } from "@/web/overlay/widgets";
+import { createTestCreateOptions } from "@specs/helper";
 import { setupTests } from "@specs/vitest.setup";
 
 vi.mock("@/web/overlay/widget-registry.js", () => ({
@@ -498,6 +503,277 @@ Item Level: 82
       focusFilters.find((f) => f.statRef === "#% total Elemental Resistance")
         ?.disabled,
     ).toBe(false);
+  });
+
+  it("keeps high-value oil anointment unchecked and visible on a modifiable rare Amulet and across fractured presets", () => {
+    const { item, filters } = parseFilters(`Item Class: Amulets
+Rarity: Rare
+Storm Torc
+Amber Amulet
+--------
+Requires: Level 60
+--------
+Item Level: 82
+--------
+{ Enhancement }
+Allocates Augmented Flesh
+--------
+{ Implicit Modifier — Attribute }
++15(10-15) to Strength
+--------
+{ Prefix Modifier "Commander's" (Tier: 2) — Spirit }
++42(36-45) to Spirit
+{ Prefix Modifier "Dragon's" (Tier: 2) — Rarity }
+25(20-30)% increased Rarity of Items found
+{ Suffix Modifier "of the Brutal" (Tier: 1) — Attack, Gem }
++3 to Level of all Melee Skills
+`);
+    expect(item.unknownModifiers).toHaveLength(0);
+
+    const anoint = filters.find(
+      (f) => f.tag === FilterTag.Enchant && f.statRef === "Allocates #",
+    );
+    expect(anoint).toBeDefined();
+    expect(anoint!.disabled).toBe(true);
+    expect(anoint!.hidden).toBeUndefined();
+    expect(anoint!.oils).toBeDefined();
+    expect(anoint!.oils).toContain("Potent Liquid Contempt");
+
+    expect(
+      filters.find(
+        (f) => f.statRef === "# to Spirit" && f.tag === FilterTag.Explicit,
+      )?.disabled,
+    ).toBe(false);
+    expect(
+      filters.find(
+        (f) =>
+          f.statRef === "# to Level of all Melee Skills" &&
+          f.tag === FilterTag.Explicit,
+      )?.disabled,
+    ).toBe(false);
+    expect(
+      filters.find((f) => f.tradeId[0] === "item.total_item_rarity")?.disabled,
+    ).toBe(false);
+
+    const fracturedItem = parseItem(`Item Class: Amulets
+Rarity: Rare
+Storm Torc
+Amber Amulet
+--------
+Requires: Level 60
+--------
+Item Level: 82
+--------
+{ Enhancement }
+Allocates Augmented Flesh
+--------
+{ Implicit Modifier — Attribute }
++15(10-15) to Strength
+--------
+{ Fractured Prefix Modifier "Commander's" (Tier: 2) — Spirit }
++42(36-45) to Spirit
+{ Prefix Modifier "Dragon's" (Tier: 2) — Rarity }
+25(20-30)% increased Rarity of Items found
+{ Suffix Modifier "of the Brutal" (Tier: 1) — Attack, Gem }
++3 to Level of all Melee Skills
+--------
+Fractured Item
+`);
+    expect(fracturedItem.unknownModifiers).toHaveLength(0);
+
+    const result = createPresets(fracturedItem, createTestCreateOptions());
+    const pseudoPreset = result.presets.find(
+      (p) => p.id === "filters.preset_pseudo",
+    );
+    const basePreset = result.presets.find(
+      (p) => p.id === "filters.preset_base_item",
+    );
+    expect(pseudoPreset).toBeDefined();
+    expect(basePreset).toBeDefined();
+
+    for (const preset of [pseudoPreset!, basePreset!]) {
+      const presetAnoint = preset.stats.find(
+        (f) => f.tag === FilterTag.Enchant && f.statRef === "Allocates #",
+      );
+      expect(presetAnoint).toBeDefined();
+      expect(presetAnoint!.disabled).toBe(true);
+    }
+  });
+
+  it("keeps cheap oil anointment unchecked and hidden on a modifiable rare Amulet", () => {
+    const { item, filters } = parseFilters(`Item Class: Amulets
+Rarity: Rare
+Storm Torc
+Amber Amulet
+--------
+Requires: Level 60
+--------
+Item Level: 82
+--------
+Allocates Cooked (enchant)
+--------
+{ Implicit Modifier — Attribute }
++15(10-15) to Strength
+--------
+{ Prefix Modifier "Commander's" (Tier: 2) — Spirit }
++42(36-45) to Spirit
+`);
+    expect(item.unknownModifiers).toHaveLength(0);
+
+    const anoint = filters.find(
+      (f) => f.tag === FilterTag.Enchant && f.statRef === "Allocates #",
+    );
+    expect(anoint).toBeDefined();
+    expect(anoint!.disabled).toBe(true);
+    expect(anoint!.hidden).toBe("filters.hide_anointment");
+  });
+
+  it.each([
+    ["cheap", "Allocates Cooked (enchant)"],
+    ["high-value", "{ Enhancement }\nAllocates Augmented Flesh"],
+  ])(
+    "keeps %s anointment unchecked and visible on a corrupted rare Amulet",
+    (_label, enchantBlock) => {
+      const { item, filters } = parseFilters(`Item Class: Amulets
+Rarity: Rare
+Storm Torc
+Amber Amulet
+--------
+Requires: Level 60
+--------
+Item Level: 82
+--------
+${enchantBlock}
+--------
+{ Implicit Modifier — Attribute }
++15(10-15) to Strength
+--------
+{ Prefix Modifier "Commander's" (Tier: 2) — Spirit }
++42(36-45) to Spirit
+--------
+Corrupted
+`);
+      expect(item.unknownModifiers).toHaveLength(0);
+
+      const anoint = filters.find(
+        (f) => f.tag === FilterTag.Enchant && f.statRef === "Allocates #",
+      );
+      expect(anoint).toBeDefined();
+      expect(anoint!.disabled).toBe(true);
+      expect(anoint!.hidden).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["high-value", "{ Enhancement }\nAllocates Augmented Flesh"],
+    ["cheap", "Allocates Cooked (enchant)"],
+  ])(
+    "keeps %s anointment unchecked and visible on a Unique Amulet while auto-selecting up to 3 variable stats",
+    (_label, enchantBlock) => {
+      const { item, filters } = parseFilters(`Item Class: Amulets
+Rarity: Unique
+Choir of the Storm
+Jade Amulet
+--------
+Requires: Level 60
+--------
+Item Level: 80
+--------
+${enchantBlock}
+--------
+{ Implicit Modifier — Mana }
+24(20-30)% increased Mana Regeneration Rate
+--------
+Grants Skill: Level 13 Lightning Bolt
+--------
+{ Unique Modifier — Critical }
+25(20-30)% increased Critical Hit Chance
+{ Unique Modifier — Damage, Caster }
+30(20-40)% increased Spell Damage
+`);
+      expect(item.unknownModifiers).toHaveLength(0);
+
+      const anoint = filters.find(
+        (f) => f.tag === FilterTag.Enchant && f.statRef === "Allocates #",
+      );
+      expect(anoint).toBeDefined();
+      expect(anoint!.disabled).toBe(true);
+      expect(anoint!.hidden).toBeUndefined();
+
+      expect(
+        filters.find(
+          (f) =>
+            f.statRef === "#% increased Mana Regeneration Rate" &&
+            f.tag === FilterTag.Implicit,
+        )?.disabled,
+      ).toBe(false);
+      expect(
+        filters.find(
+          (f) =>
+            f.statRef === "#% increased Critical Hit Chance" &&
+            f.tag === FilterTag.Explicit,
+        )?.disabled,
+      ).toBe(false);
+      expect(
+        filters.find(
+          (f) =>
+            f.statRef === "#% increased Spell Damage" &&
+            f.tag === FilterTag.Explicit,
+        )?.disabled,
+      ).toBe(false);
+    },
+  );
+
+  it("keeps anointment unchecked on a Normal Amulet via createExactStatFilters", () => {
+    const item = parseItem(`Item Class: Amulets
+Rarity: Normal
+Amber Amulet
+--------
+Requires: Level 60
+--------
+Item Level: 80
+--------
+{ Enhancement }
+Allocates Augmented Flesh
+--------
+{ Implicit Modifier — Attribute }
++15(10-15) to Strength
+`);
+    expect(item.unknownModifiers).toHaveLength(0);
+
+    const filters = createExactStatFilters(item, item.statsByType, OPTS);
+    const anoint = filters.find(
+      (f) => f.tag === FilterTag.Enchant && f.statRef === "Allocates #",
+    );
+    expect(anoint).toBeDefined();
+    expect(anoint!.disabled).toBe(true);
+  });
+
+  it("keeps explicit Allocates modifiers auto-selected on Megalomaniac", () => {
+    const { item, filters } = parseFilters(`Item Class: Jewels
+Rarity: Unique
+Megalomaniac
+Diamond
+--------
+Limited to: 1
+--------
+Item Level: 82
+--------
+{ Unique Modifier }
+Allocates Cooked
+Allocates Augmented Flesh
+--------
+Corrupted
+`);
+    expect(item.unknownModifiers).toHaveLength(0);
+
+    const allocates = filters.filter((f) => f.statRef === "Allocates #");
+    expect(allocates).toHaveLength(2);
+    for (const filter of allocates) {
+      expect(filter.disabled).toBe(false);
+      expect(filter.tag).toBe(FilterTag.Variant);
+      expect(filter.oils).toBeUndefined();
+    }
   });
 });
 

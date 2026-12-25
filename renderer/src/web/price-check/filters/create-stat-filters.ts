@@ -23,7 +23,11 @@ import { applyRules as applyAtzoatlRules } from "./pseudo/atzoatl-rules";
 import { applyRules as applyMirroredTabletRules } from "./pseudo/reflection-rules";
 import { applyRules as applyMissingFracturedRules } from "./pseudo/missing-fractured-rules";
 import { filterItemProp, filterBasePercentile } from "./pseudo/item-property";
-import { decodeOils, applyAnointmentRules } from "./pseudo/anointments";
+import {
+  decodeOils,
+  applyAnointmentRules,
+  isAnointmentEnchant,
+} from "./pseudo/anointments";
 import { StatBetter, CLIENT_STRINGS, CATALYST_TYPES } from "@/assets/data";
 import { explicitModifierCount, maxUsefulItemLevel } from "./common";
 import { getMaxSockets } from "@/parser/Parser";
@@ -172,7 +176,8 @@ export function createExactStatFilters(
       );
     } else if (
       filter.tag === FilterTag.Desecrated ||
-      filter.tag === FilterTag.Crafted
+      filter.tag === FilterTag.Crafted ||
+      isAnointmentEnchant(filter)
     ) {
       filter.disabled = true;
     } else if (filter.tag !== FilterTag.Property) {
@@ -408,6 +413,7 @@ export function calculatedStatToFilter(
   const translation = translateStatWithRoll(calc, roll);
 
   if (stat.trade.option) {
+    const oils = decodeOils(calc);
     filter = {
       tradeId:
         stat.trade.ids[
@@ -420,12 +426,14 @@ export function calculatedStatToFilter(
           : translation.string,
       tag:
         type === ModifierType.Enchant ? FilterTag.Enchant : FilterTag.Variant,
-      oils: decodeOils(calc),
+      oils,
       sources,
       option: {
         value: sources[0].contributes!.option!,
       },
-      disabled: false,
+      disabled:
+        oils != null ||
+        (type === ModifierType.Enchant && stat.ref === "Allocates #"),
     };
   }
 
@@ -866,12 +874,20 @@ export function finalFilterTweaks(ctx: FiltersCreationContext) {
   ) {
     const countVisible = ctx.filters.reduce(
       (cnt, filter) =>
-        filter.hidden || filter.tag === FilterTag.Property ? cnt : cnt + 1,
+        filter.hidden ||
+        filter.tag === FilterTag.Property ||
+        isAnointmentEnchant(filter)
+          ? cnt
+          : cnt + 1,
       0,
     );
     if (countVisible <= 3) {
       for (const filter of ctx.filters) {
-        if (!filter.hidden && filter.tag !== FilterTag.Property) {
+        if (
+          !filter.hidden &&
+          filter.tag !== FilterTag.Property &&
+          !isAnointmentEnchant(filter)
+        ) {
           filter.disabled = false;
         }
       }

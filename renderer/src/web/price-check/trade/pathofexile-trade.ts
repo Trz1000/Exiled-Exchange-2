@@ -35,10 +35,7 @@ import {
 } from "@/web/background/Prices";
 import { getCurrencyDetailsId } from "../trends/getDetailsId";
 import { areaLevelByAscendancyPoints } from "../filters/create-item-filters";
-import {
-  ELEMENTAL_ATTACK_DAMAGE_REFS,
-  ITEM_RARITY_REF,
-} from "../filters/pseudo";
+import { ELEMENTAL_ATTACK_DAMAGE_REFS } from "../filters/pseudo";
 
 export const CATEGORY_TO_TRADE_ID = new Map([
   [ItemCategory.Map, "map"],
@@ -273,7 +270,7 @@ interface FilterRange {
 }
 
 interface TradeStatFilterGroup {
-  type: "and" | "if" | "count" | "not" | "weight";
+  type: "and" | "if" | "count" | "not";
   value?: FilterRange;
   filters: Array<{
     id: string;
@@ -281,7 +278,6 @@ interface TradeStatFilterGroup {
       min?: number;
       max?: number;
       option?: number | string;
-      weight?: number;
     };
     disabled?: boolean;
   }>;
@@ -1214,12 +1210,13 @@ export function createTradeRequest(
           }
         }
         break;
-      case "item.elemental_attack_damage":
-        query.stats.push(...buildElementalAttackDamageFilters(stat));
+      case "item.elemental_attack_damage": {
+        const { andFilters, countGroups } =
+          buildElementalAttackDamageFilters(stat);
+        query.stats[0].filters.push(...andFilters);
+        query.stats.push(...countGroups);
         break;
-      case "item.total_item_rarity":
-        query.stats.push(buildTotalItemRarityFilter(stat));
-        break;
+      }
     }
   }
 
@@ -2160,9 +2157,10 @@ function buildMageBloodNotFilter(
   return countFilter;
 }
 
-function buildElementalAttackDamageFilters(
-  stat: StatFilter,
-): TradeStatFilterGroup[] {
+function buildElementalAttackDamageFilters(stat: StatFilter): {
+  andFilters: TradeStatFilterGroup["filters"];
+  countGroups: TradeStatFilterGroup[];
+} {
   const explicitIds = ELEMENTAL_ATTACK_DAMAGE_REFS.map(
     (ref) => resolveFirstStatRef(ref).trade.ids[ModifierType.Explicit][0],
   );
@@ -2181,31 +2179,47 @@ function buildElementalAttackDamageFilters(
   const { min: inputMin, max: inputMax } = getMinMax(stat.roll);
 
   if (elementValues.length <= 1) {
-    return [
-      {
-        type: "count",
-        value: { min: 1 },
-        disabled: stat.disabled,
-        filters: explicitIds.map((id) => ({
-          id,
-          value: { min: inputMin, max: inputMax },
-        })),
-      },
-    ];
+    return {
+      andFilters: [],
+      countGroups: [
+        {
+          type: "count",
+          value: { min: 1 },
+          disabled: stat.disabled,
+          filters: explicitIds.map((id) => ({
+            id,
+            value: { min: inputMin, max: inputMax },
+          })),
+        },
+      ],
+    };
   }
 
   if (inputMin == null) {
-    return [
-      {
-        type: "count",
-        value: { min: elementValues.length },
-        disabled: stat.disabled,
-        filters: explicitIds.map((id) => ({
+    if (elementValues.length >= explicitIds.length) {
+      return {
+        andFilters: explicitIds.map((id) => ({
           id,
           value: {},
+          disabled: stat.disabled,
         })),
-      },
-    ];
+        countGroups: [],
+      };
+    }
+    return {
+      andFilters: [],
+      countGroups: [
+        {
+          type: "count",
+          value: { min: elementValues.length },
+          disabled: stat.disabled,
+          filters: explicitIds.map((id) => ({
+            id,
+            value: {},
+          })),
+        },
+      ],
+    };
   }
 
   const total = elementValues.reduce((sum, v) => sum + v, 0);
@@ -2225,35 +2239,31 @@ function buildElementalAttackDamageFilters(
     }
   }
 
-  return tiers.map(({ count, min }) => ({
-    type: "count",
-    value: { min: count },
-    disabled: stat.disabled,
-    filters: explicitIds.map((id) => ({
-      id,
-      value: { min },
-    })),
-  }));
-}
+  const andFilters: TradeStatFilterGroup["filters"] = [];
+  const countGroups: TradeStatFilterGroup[] = [];
+  for (const { count, min } of tiers) {
+    if (count >= explicitIds.length) {
+      andFilters.push(
+        ...explicitIds.map((id) => ({
+          id,
+          value: min != null ? { min } : {},
+          disabled: stat.disabled,
+        })),
+      );
+    } else {
+      countGroups.push({
+        type: "count",
+        value: { min: count },
+        disabled: stat.disabled,
+        filters: explicitIds.map((id) => ({
+          id,
+          value: min != null ? { min } : {},
+        })),
+      });
+    }
+  }
 
-function buildTotalItemRarityFilter(stat: StatFilter): TradeStatFilterGroup {
-  const rarityStat = resolveFirstStatRef(ITEM_RARITY_REF);
-  const weightIds = [
-    rarityStat.trade.ids[ModifierType.Implicit]?.[0],
-    rarityStat.trade.ids[ModifierType.Explicit]?.[0],
-    rarityStat.trade.ids[ModifierType.Enchant]?.[0],
-  ].filter((id): id is string => Boolean(id));
-
-  return {
-    type: "weight",
-    value: { ...getMinMax(stat.roll) },
-    disabled: stat.disabled,
-    filters: weightIds.map((id) => ({
-      id,
-      value: { weight: 1 },
-      disabled: false,
-    })),
-  };
+  return { andFilters, countGroups };
 }
 
 // Disable since this is export for tests

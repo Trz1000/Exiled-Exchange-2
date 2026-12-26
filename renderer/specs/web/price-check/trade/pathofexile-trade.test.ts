@@ -4,6 +4,7 @@ import path from "path";
 import { init } from "@/assets/data";
 import { parseClipboard } from "@/parser";
 import { createFilters } from "@/web/price-check/filters/create-item-filters";
+import { initUiModFilters } from "@/web/price-check/filters/create-stat-filters";
 import {
   __testExports,
   createTradeRequest,
@@ -18,8 +19,6 @@ import { ModifierType, StatSource } from "@/parser/modifiers";
 import {
   ELEMENTAL_ATTACK_DAMAGE_PSEUDO_REF,
   filterPseudo,
-  ITEM_RARITY_PSEUDO_REF,
-  ITEM_RARITY_REF,
 } from "@/web/price-check/filters/pseudo";
 import { resolveFirstStatRef } from "@/assets/data";
 
@@ -283,7 +282,12 @@ describe("flat elemental damage to attacks trade query", () => {
 
     const body = createTradeRequest(filters, [stat], item);
 
-    expect(body.query.stats).toHaveLength(3);
+    expect(body.query.stats).toHaveLength(2);
+    expect(body.query.stats[0].filters).toEqual([
+      { id: fireId, value: { min: 9 }, disabled: false },
+      { id: coldId, value: { min: 9 }, disabled: false },
+      { id: lightningId, value: { min: 9 }, disabled: false },
+    ]);
     expect(body.query.stats[1]).toEqual({
       type: "count",
       value: { min: 2 },
@@ -294,16 +298,78 @@ describe("flat elemental damage to attacks trade query", () => {
         { id: lightningId, value: { min: 18 } },
       ],
     });
-    expect(body.query.stats[2]).toEqual({
+  });
+
+  it("caps count groups at 2 for 3 distinct lopsided elemental attack mods by lowering count >= 3 into and", () => {
+    const item = {
+      ...createTestItem(),
+      rarity: ItemRarity.Rare,
+      category: ItemCategory.Ring,
+    };
+    const filters = createFilters(item, createTestCreateOptions());
+    const stat = makeEleAttackFilter(
+      [
+        { ref: "Adds # to # Fire damage to Attacks", value: 30 },
+        { ref: "Adds # to # Cold damage to Attacks", value: 20 },
+        { ref: "Adds # to # Lightning damage to Attacks", value: 10 },
+      ],
+      { min: 54 },
+    );
+
+    const body = createTradeRequest(filters, [stat], item);
+
+    expect(body.query.stats).toHaveLength(3);
+    expect(body.query.stats[0].filters).toEqual([
+      { id: fireId, value: { min: 9 }, disabled: false },
+      { id: coldId, value: { min: 9 }, disabled: false },
+      { id: lightningId, value: { min: 9 }, disabled: false },
+    ]);
+    expect(body.query.stats[1]).toEqual({
       type: "count",
-      value: { min: 3 },
+      value: { min: 1 },
       disabled: false,
       filters: [
-        { id: fireId, value: { min: 9 } },
-        { id: coldId, value: { min: 9 } },
-        { id: lightningId, value: { min: 9 } },
+        { id: fireId, value: { min: 27 } },
+        { id: coldId, value: { min: 27 } },
+        { id: lightningId, value: { min: 27 } },
       ],
     });
+    expect(body.query.stats[2]).toEqual({
+      type: "count",
+      value: { min: 2 },
+      disabled: false,
+      filters: [
+        { id: fireId, value: { min: 18 } },
+        { id: coldId, value: { min: 18 } },
+        { id: lightningId, value: { min: 18 } },
+      ],
+    });
+  });
+
+  it("lowers 3 elemental attack mods with cleared min into and with 0 count groups", () => {
+    const item = {
+      ...createTestItem(),
+      rarity: ItemRarity.Rare,
+      category: ItemCategory.Ring,
+    };
+    const filters = createFilters(item, createTestCreateOptions());
+    const stat = makeEleAttackFilter(
+      [
+        { ref: "Adds # to # Fire damage to Attacks", value: 30 },
+        { ref: "Adds # to # Cold damage to Attacks", value: 20 },
+        { ref: "Adds # to # Lightning damage to Attacks", value: 10 },
+      ],
+      { min: "" },
+    );
+
+    const body = createTradeRequest(filters, [stat], item);
+
+    expect(body.query.stats).toHaveLength(1);
+    expect(body.query.stats[0].filters).toEqual([
+      { id: fireId, value: {}, disabled: false },
+      { id: coldId, value: {}, disabled: false },
+      { id: lightningId, value: {}, disabled: false },
+    ]);
   });
 
   it("emits count >= N without roll minimums when min input is cleared", () => {
@@ -401,119 +467,124 @@ describe("flat elemental damage to attacks trade query", () => {
   });
 });
 
-describe("weighted-sum item rarity trade query", () => {
+describe("direct item rarity trade query", () => {
   const implicitRarityId = "implicit.stat_3917489142";
   const explicitRarityId = "explicit.stat_3917489142";
   const enchantRarityId = "enchant.stat_3917489142";
-
-  function makeRaritySource(value: number, type: ModifierType): StatSource {
-    const stat = resolveFirstStatRef(ITEM_RARITY_REF);
-    return {
-      contributes: { value, min: value, max: value },
-      modifier: {
-        info: { type, tags: [] },
-        stats: [],
-      },
-      stat: {
-        stat,
-        translation: stat.matchers[0],
-        roll: { unscalable: false, dp: false, value, min: value, max: value },
-      },
-    };
-  }
 
   beforeEach(async () => {
     setupTests();
     await init("en");
   });
 
-  it("emits a weight group across implicit, explicit, and enchant rarity with weight 1 each", () => {
-    const item = {
-      ...createTestItem(),
-      rarity: ItemRarity.Rare,
-      category: ItemCategory.Ring,
-    };
+  it("emits standard and filters for implicit, explicit, and enchant rarity on a rare Gold Ring with no weight group", () => {
+    const item = parseClipboard(`Item Class: Rings
+Rarity: Rare
+Sol Band
+Gold Ring
+--------
+Requires: Level 60
+--------
+Item Level: 82
+--------
+{ Corruption Enhancement }
+8% increased Rarity of Items found
+--------
+{ Implicit Modifier — Rarity }
+12(6-15)% increased Rarity of Items found
+--------
+{ Prefix Modifier "Dragon's" (Tier: 2) — Rarity }
+24(20-25)% increased Rarity of Items found
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++35(32-40)% to Fire Resistance
+--------
+Corrupted
+`)._unsafeUnwrap();
     const filters = createFilters(item, createTestCreateOptions());
-    const stat: StatFilter = {
-      tradeId: ["item.total_item_rarity"],
-      statRef: ITEM_RARITY_PSEUDO_REF,
-      text: ITEM_RARITY_PSEUDO_REF,
-      tag: FilterTag.Pseudo,
-      sources: [
-        makeRaritySource(12, ModifierType.Implicit),
-        makeRaritySource(25, ModifierType.Explicit),
-      ],
-      roll: {
-        value: 37,
-        min: 33,
-        max: 40,
-        default: { min: 33, max: 40 },
-        dp: false,
-        isNegated: false,
-      },
-      disabled: false,
-    };
-
-    const body = createTradeRequest(filters, [stat], item);
-
-    expect(body.query.stats).toHaveLength(2);
-    expect(body.query.stats[0].filters).toHaveLength(0);
-    expect(body.query.stats[1]).toEqual({
-      type: "weight",
-      value: { min: 33, max: 40 },
-      disabled: false,
-      filters: [
-        { id: implicitRarityId, value: { weight: 1 }, disabled: false },
-        { id: explicitRarityId, value: { weight: 1 }, disabled: false },
-        { id: enchantRarityId, value: { weight: 1 }, disabled: false },
-      ],
+    const stats = initUiModFilters(item, {
+      searchStatRange: 10,
+      defaultAllSelected: false,
     });
+
+    const body = createTradeRequest(filters, stats, item);
+
+    expect(
+      body.query.stats.some((g) => (g.type as string) === "weight"),
+    ).toBe(false);
+    expect(body.query.stats[0].filters).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: implicitRarityId, disabled: false }),
+        expect.objectContaining({ id: explicitRarityId, disabled: false }),
+        expect.objectContaining({ id: enchantRarityId, disabled: false }),
+      ]),
+    );
   });
 
-  it("omits the weight group when disabled and allows individual explicit/implicit rarity filters", () => {
-    const item = {
-      ...createTestItem(),
-      rarity: ItemRarity.Rare,
-      category: ItemCategory.Amulet,
-    };
+  it("keeps count groups <= 2 and emits no weight group on a full rare Gold Ring with 3 lopsided elemental attacks, resists, life, attributes, and rarity", () => {
+    const item = parseClipboard(`Item Class: Rings
+Rarity: Rare
+Doom Loop
+Gold Ring
+--------
+Requires: Level 60
+--------
+Item Level: 82
+--------
+{ Corruption Enhancement }
+8% increased Rarity of Items found
+--------
+{ Implicit Modifier — Rarity }
+14(6-15)% increased Rarity of Items found
+--------
+{ Prefix Modifier "Incinerating" (Tier: 1) — Damage, Elemental, Fire, Attack }
+Adds 24(20-26) to 36(32-40) Fire damage to Attacks
+{ Prefix Modifier "Polar" (Tier: 2) — Damage, Elemental, Cold, Attack }
+Adds 15(12-18) to 25(22-28) Cold damage to Attacks
+{ Prefix Modifier "Crackling" (Tier: 3) — Damage, Elemental, Lightning, Attack }
+Adds 6(4-8) to 14(12-16) Lightning damage to Attacks
+{ Prefix Modifier "Strong" (Tier: 2) — Life }
++75(70-79) to maximum Life
+{ Suffix Modifier "of Plunder" (Tier: 2) — Rarity }
+22(18-24)% increased Rarity of Items found
+{ Suffix Modifier "of the Titan" (Tier: 2) — Attribute }
++26(25-30) to Strength
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++36(32-40)% to Fire Resistance
+--------
+Corrupted
+`)._unsafeUnwrap();
     const filters = createFilters(item, createTestCreateOptions());
-    const rarityStat = resolveFirstStatRef(ITEM_RARITY_REF);
-    const ctx = {
-      item,
-      searchInRange: 0,
-      filters: [] as StatFilter[],
-      statsByType: [
-        {
-          stat: rarityStat,
-          type: ModifierType.Implicit,
-          sources: [makeRaritySource(10, ModifierType.Implicit)],
-        },
-        {
-          stat: rarityStat,
-          type: ModifierType.Explicit,
-          sources: [makeRaritySource(24, ModifierType.Explicit)],
-        },
-      ],
-    };
+    const stats = initUiModFilters(item, {
+      searchStatRange: 10,
+      defaultAllSelected: false,
+    });
 
-    filterPseudo(ctx);
-    ctx.filters[0].disabled = true;
-    ctx.filters[1].disabled = false;
+    const body = createTradeRequest(filters, stats, item);
 
-    const body = createTradeRequest(filters, ctx.filters, item);
-
-    expect(body.query.stats).toHaveLength(1);
-    expect(body.query.stats[0].filters).toEqual([
-      {
-        id: explicitRarityId,
-        value: { min: 24, max: undefined },
-        disabled: false,
-      },
-      {
-        id: implicitRarityId,
-        value: { min: 10, max: undefined },
-        disabled: true,
-      },
-    ]);
+    expect(
+      body.query.stats.some((g) => (g.type as string) === "weight"),
+    ).toBe(false);
+    expect(
+      body.query.stats.filter((g) => g.type === "count").length,
+    ).toBeLessThanOrEqual(2);
+    expect(body.query.stats[0].filters).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: implicitRarityId, disabled: false }),
+        expect.objectContaining({ id: explicitRarityId, disabled: false }),
+        expect.objectContaining({ id: enchantRarityId, disabled: false }),
+        expect.objectContaining({
+          id: "pseudo.pseudo_total_elemental_resistance",
+          disabled: false,
+        }),
+        expect.objectContaining({
+          id: "pseudo.pseudo_total_attributes",
+          disabled: false,
+        }),
+        expect.objectContaining({
+          id: "pseudo.pseudo_total_life",
+          disabled: false,
+        }),
+      ]),
+    );
   });
 });

@@ -6,8 +6,6 @@ import {
   __testExports,
   ELEMENTAL_ATTACK_DAMAGE_PSEUDO_REF,
   filterPseudo,
-  ITEM_RARITY_PSEUDO_REF,
-  ITEM_RARITY_REF,
 } from "@/web/price-check/filters/pseudo";
 import { FiltersCreationContext } from "@/web/price-check/filters/create-stat-filters";
 import { ItemCategory, ItemRarity, ParsedItem } from "@/parser";
@@ -631,8 +629,25 @@ describe("filterPseudo", () => {
     });
   });
 
-  describe("weighted-sum item rarity pseudo", () => {
-    it("combines implicit, explicit, and enchant rarity, excludes augments, and places individuals unchecked below", () => {
+  describe("item rarity handling", () => {
+    const ItemRarityRef = "#% increased Rarity of Items found";
+
+    it("leaves #% increased Rarity of Items found stats untouched in ctx.statsByType without creating a pseudo", () => {
+      const statsByType = [
+        createStatHelper(ItemRarityRef, 12, ModifierType.Implicit, {
+          min: 6,
+          max: 15,
+        }),
+        createStatHelper(ItemRarityRef, 22, ModifierType.Explicit, {
+          min: 18,
+          max: 24,
+        }),
+        createStatHelper(ItemRarityRef, 8, ModifierType.Enchant, {
+          min: 8,
+          max: 8,
+        }),
+        createStatHelper(ItemRarityRef, 10, ModifierType.Augment),
+      ];
       const ctx: FiltersCreationContext = {
         item: {
           info: { refName: "Gold Ring" },
@@ -641,141 +656,13 @@ describe("filterPseudo", () => {
         } as ParsedItem,
         searchInRange: 10,
         filters: [],
-        statsByType: [
-          createStatHelper(ITEM_RARITY_REF, 12, ModifierType.Implicit, {
-            min: 6,
-            max: 15,
-          }),
-          createStatHelper(ITEM_RARITY_REF, 22, ModifierType.Explicit, {
-            min: 18,
-            max: 24,
-          }),
-          createStatHelper(ITEM_RARITY_REF, 8, ModifierType.Enchant, {
-            min: 8,
-            max: 8,
-          }),
-          createStatHelper(ITEM_RARITY_REF, 10, ModifierType.Augment),
-          createStatHelper(ITEM_RARITY_REF, 7, ModifierType.AddedAugment),
-        ],
+        statsByType: [...statsByType],
       };
 
       filterPseudo(ctx);
 
-      const pseudoIdx = ctx.filters.findIndex(
-        (f) => f.tradeId[0] === "item.total_item_rarity",
-      );
-      expect(pseudoIdx).toBe(0);
-      const pseudoFilter = ctx.filters[pseudoIdx];
-      expect(pseudoFilter.statRef).toBe(ITEM_RARITY_PSEUDO_REF);
-      expect(pseudoFilter.tag).toBe(FilterTag.Pseudo);
-      expect(pseudoFilter.disabled).toBe(false);
-      expect(pseudoFilter.hidden).toBeUndefined();
-      expect(pseudoFilter.roll?.value).toBe(42);
-      expect(pseudoFilter.roll?.min).toBe(37);
-      expect(pseudoFilter.sources).toHaveLength(3);
-
-      const individuals = ctx.filters.slice(pseudoIdx + 1);
-      expect(individuals).toHaveLength(3);
-      expect(individuals.map((f) => [f.tag, f.roll?.value, f.disabled])).toEqual([
-        [FilterTag.Explicit, 22, true],
-        [FilterTag.Implicit, 12, true],
-        [FilterTag.Enchant, 8, true],
-      ]);
-      expect(individuals.every((f) => f.hidden === undefined)).toBe(true);
-      expect(
-        ctx.statsByType.map((s) => s.type),
-      ).toEqual([ModifierType.Augment, ModifierType.AddedAugment]);
-    });
-
-    it("auto-selects weighted-sum rarity on Ring and Amulet, leaves unchecked on Helmet, Gloves, Boots, and Weapon", () => {
-      for (const category of [ItemCategory.Ring, ItemCategory.Amulet]) {
-        const ctx: FiltersCreationContext = {
-          item: {
-            info: { refName: category },
-            rarity: ItemRarity.Rare,
-            category,
-          } as ParsedItem,
-          searchInRange: 0,
-          filters: [],
-          statsByType: [createStatHelper(ITEM_RARITY_REF, 20)],
-        };
-        filterPseudo(ctx);
-        const rarity = ctx.filters.find(
-          (f) => f.tradeId[0] === "item.total_item_rarity",
-        );
-        expect(rarity?.disabled).toBe(false);
-      }
-
-      for (const category of [
-        ItemCategory.Helmet,
-        ItemCategory.Gloves,
-        ItemCategory.Boots,
-        ItemCategory.Dagger,
-      ]) {
-        const ctx: FiltersCreationContext = {
-          item: {
-            info: { refName: category },
-            rarity: ItemRarity.Rare,
-            category,
-          } as ParsedItem,
-          searchInRange: 0,
-          filters: [],
-          statsByType: [createStatHelper(ITEM_RARITY_REF, 20)],
-        };
-        filterPseudo(ctx);
-        const rarity = ctx.filters.find(
-          (f) => f.tradeId[0] === "item.total_item_rarity",
-        );
-        expect(rarity?.disabled).toBe(true);
-      }
-    });
-
-    it("skips weighted-sum rarity on Unique items, Maps, and Tablets, and when total <= 0", () => {
-      for (const item of [
-        {
-          info: { refName: "Unique Ring" },
-          rarity: ItemRarity.Unique,
-          category: ItemCategory.Ring,
-        },
-        {
-          info: { refName: "Waystone" },
-          rarity: ItemRarity.Rare,
-          category: ItemCategory.Map,
-        },
-        {
-          info: { refName: "Tablet" },
-          rarity: ItemRarity.Rare,
-          category: ItemCategory.Tablet,
-        },
-      ] as ParsedItem[]) {
-        const ctx: FiltersCreationContext = {
-          item,
-          searchInRange: 0,
-          filters: [],
-          statsByType: [createStatHelper(ITEM_RARITY_REF, 20)],
-        };
-        filterPseudo(ctx);
-        expect(
-          ctx.filters.find((f) => f.tradeId[0] === "item.total_item_rarity"),
-        ).toBeUndefined();
-        expect(ctx.statsByType).toHaveLength(1);
-      }
-
-      const zeroCtx: FiltersCreationContext = {
-        item: {
-          info: { refName: "Gold Ring" },
-          rarity: ItemRarity.Rare,
-          category: ItemCategory.Ring,
-        } as ParsedItem,
-        searchInRange: 0,
-        filters: [],
-        statsByType: [createStatHelper(ITEM_RARITY_REF, -5)],
-      };
-      filterPseudo(zeroCtx);
-      expect(
-        zeroCtx.filters.find((f) => f.tradeId[0] === "item.total_item_rarity"),
-      ).toBeUndefined();
-      expect(zeroCtx.statsByType).toHaveLength(1);
+      expect(ctx.filters).toHaveLength(0);
+      expect(ctx.statsByType).toEqual(statsByType);
     });
   });
 

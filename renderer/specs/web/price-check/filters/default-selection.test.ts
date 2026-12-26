@@ -119,7 +119,7 @@ Inflicts Corrupted Blood equal to 15% of Physical Hit Damage
     ).toBe(true);
   });
 
-  it("checks weighted-sum rarity, flat phys attack, flat ele attack pseudo, attributes, and resists on a rare Gold Ring", () => {
+  it("checks direct rarity, flat phys attack, flat ele attack pseudo, attributes, and resists on a rare Gold Ring", () => {
     const { filters } = parseFilters(`Item Class: Rings
 Rarity: Rare
 Sol Band
@@ -149,13 +149,21 @@ Adds 15(12-18) to 28(24-32) Fire damage to Attacks
     const byId = (id: string) => filters.find((f) => f.tradeId[0] === id);
     const byRef = (ref: string) => filters.find((f) => f.statRef === ref);
 
-    expect(byId("item.total_item_rarity")?.disabled).toBe(false);
-    expect(byId("item.total_item_rarity")?.roll?.value).toBe(36);
-    expect(
-      filters
-        .filter((f) => f.statRef === "#% increased Rarity of Items found")
-        .every((f) => f.disabled && f.hidden === undefined),
-    ).toBe(true);
+    expect(byId("item.total_item_rarity")).toBeUndefined();
+    const implicitRarity = filters.find(
+      (f) =>
+        f.statRef === "#% increased Rarity of Items found" &&
+        f.tag === FilterTag.Implicit,
+    );
+    const explicitRarity = filters.find(
+      (f) =>
+        f.statRef === "#% increased Rarity of Items found" &&
+        f.tag === FilterTag.Explicit,
+    );
+    expect(implicitRarity?.disabled).toBe(false);
+    expect(implicitRarity?.roll?.value).toBe(12);
+    expect(explicitRarity?.disabled).toBe(false);
+    expect(explicitRarity?.roll?.value).toBe(24);
 
     expect(
       byRef("Adds # to # Physical Damage to Attacks")?.disabled,
@@ -210,7 +218,7 @@ Item Level: 80
     expect(solarImplicit?.disabled).toBe(true);
   });
 
-  it("checks explicit Spirit, +Skills, and weighted-sum rarity on a rare Amulet, but keeps veiled Amulet unchecked", () => {
+  it("checks explicit Spirit, +Skills, and rarity on a rare Amulet, but keeps veiled Amulet unchecked", () => {
     const amuletText = `Item Class: Amulets
 Rarity: Rare
 Storm Torc
@@ -244,7 +252,14 @@ Item Level: 82
       )?.disabled,
     ).toBe(false);
     expect(
-      filters.find((f) => f.tradeId[0] === "item.total_item_rarity")?.disabled,
+      filters.find((f) => f.tradeId[0] === "item.total_item_rarity"),
+    ).toBeUndefined();
+    expect(
+      filters.find(
+        (f) =>
+          f.statRef === "#% increased Rarity of Items found" &&
+          f.tag === FilterTag.Explicit,
+      )?.disabled,
     ).toBe(false);
 
     const { filters: veiledFilters } = parseFilters(amuletText, (item) => {
@@ -263,8 +278,14 @@ Item Level: 82
       )?.disabled,
     ).toBe(true);
     expect(
-      veiledFilters.find((f) => f.tradeId[0] === "item.total_item_rarity")
-        ?.disabled,
+      veiledFilters.find((f) => f.tradeId[0] === "item.total_item_rarity"),
+    ).toBeUndefined();
+    expect(
+      veiledFilters.find(
+        (f) =>
+          f.statRef === "#% increased Rarity of Items found" &&
+          f.tag === FilterTag.Explicit,
+      )?.disabled,
     ).toBe(true);
   });
 
@@ -359,8 +380,172 @@ Adds 14(12-16) to 24(20-28) Fire damage to Attacks
         ?.disabled,
     ).toBe(false);
     expect(
-      filters.find((f) => f.tradeId[0] === "item.total_item_rarity")?.disabled,
+      filters.find((f) => f.tradeId[0] === "item.total_item_rarity"),
+    ).toBeUndefined();
+    expect(
+      filters.find(
+        (f) =>
+          f.statRef === "#% increased Rarity of Items found" &&
+          f.tag === FilterTag.Explicit,
+      )?.disabled,
     ).toBe(true);
+  });
+
+  it("leaves Rune/Augment rarity unchecked and auto-selects corrupted enchant rarity on a rare Ring", () => {
+    const { filters } = parseFilters(`Item Class: Rings
+Rarity: Rare
+Grim Coil
+Gold Ring
+--------
+Requires: Level 60
+--------
+Sockets: S
+--------
+Item Level: 82
+--------
+{ Corruption Enhancement }
+8% increased Rarity of Items found
+--------
+10% increased Rarity of Items found (rune)
+--------
+{ Implicit Modifier — Rarity }
+12(6-15)% increased Rarity of Items found
+--------
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++30% to Fire Resistance
+--------
+Corrupted
+`);
+
+    expect(
+      filters.find((f) => f.tradeId[0] === "item.total_item_rarity"),
+    ).toBeUndefined();
+    const runeRarity = filters.find(
+      (f) =>
+        f.statRef === "#% increased Rarity of Items found" &&
+        f.tag === FilterTag.Augment,
+    );
+    const corruptedRarity = filters.find(
+      (f) =>
+        f.statRef === "#% increased Rarity of Items found" &&
+        f.tag === FilterTag.Corrupted,
+    );
+    expect(runeRarity?.disabled).toBe(true);
+    expect(corruptedRarity?.disabled).toBe(false);
+    expect(corruptedRarity?.tradeId).toEqual(["enchant.stat_3917489142"]);
+  });
+
+  it("leaves negative (reduced) rarity unchecked on a rare Ring", () => {
+    const { filters } = parseFilters(`Item Class: Rings
+Rarity: Rare
+Cursed Loop
+Ruby Ring
+--------
+Requires: Level 60
+--------
+Item Level: 82
+--------
+{ Prefix Modifier "of Scarcity" (Tier: 2) — Rarity }
+5% reduced Rarity of Items found
+--------
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++30% to Fire Resistance
+`);
+
+    expect(
+      filters.find((f) => f.tradeId[0] === "item.total_item_rarity"),
+    ).toBeUndefined();
+    const rarity = filters.find(
+      (f) => f.statRef === "#% increased Rarity of Items found",
+    );
+    expect(rarity).toBeDefined();
+    expect(rarity?.roll?.isNegated).toBe(true);
+    expect(rarity?.disabled).toBe(true);
+  });
+
+  it("auto-selects implicit-only rarity on a rare Gold Ring and leaves explicit rarity unchecked on Helmet, Boots, and Weapon", () => {
+    const { filters: ringFilters } = parseFilters(`Item Class: Rings
+Rarity: Rare
+Pure Band
+Gold Ring
+--------
+Requires: Level 60
+--------
+Item Level: 82
+--------
+{ Implicit Modifier — Rarity }
+14(6-15)% increased Rarity of Items found
+--------
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++32% to Fire Resistance
+`);
+    const ringImplicitRarity = ringFilters.find(
+      (f) =>
+        f.statRef === "#% increased Rarity of Items found" &&
+        f.tag === FilterTag.Implicit,
+    );
+    expect(ringImplicitRarity?.disabled).toBe(false);
+    expect(ringImplicitRarity?.roll?.value).toBe(14);
+
+    const nonJewelryItems = [
+      `Item Class: Helmets
+Rarity: Rare
+Gilded Crown
+Iron Crown
+--------
+Armour: 250
+--------
+Requires: Level 60, 80 Str
+--------
+Item Level: 82
+--------
+{ Suffix Modifier "of Plunder" (Tier: 2) — Rarity }
+20(18-24)% increased Rarity of Items found
+`,
+      `Item Class: Boots
+Rarity: Rare
+Gilded Greaves
+Iron Greaves
+--------
+Armour: 220
+--------
+Requires: Level 60, 80 Str
+--------
+Item Level: 82
+--------
+{ Suffix Modifier "of Plunder" (Tier: 2) — Rarity }
+20(18-24)% increased Rarity of Items found
+`,
+      `Item Class: Daggers
+Rarity: Rare
+Gilded Fang
+Cinquedea
+--------
+Physical Damage: 50-90
+Critical Hit Chance: 10.00%
+Attacks per Second: 1.50
+--------
+Requires: Level 60, 80 Dex, 80 Int
+--------
+Item Level: 82
+--------
+{ Suffix Modifier "of Plunder" (Tier: 2) — Rarity }
+20(18-24)% increased Rarity of Items found
+`,
+    ];
+
+    for (const raw of nonJewelryItems) {
+      const { filters } = parseFilters(raw);
+      expect(
+        filters.find((f) => f.tradeId[0] === "item.total_item_rarity"),
+      ).toBeUndefined();
+      const rarity = filters.find(
+        (f) =>
+          f.statRef === "#% increased Rarity of Items found" &&
+          f.tag === FilterTag.Explicit,
+      );
+      expect(rarity?.disabled).toBe(true);
+    }
   });
 
   it("checks +Skills on Wand, Staff, Sceptre, and Focus, Spirit on Sceptre, ES/Res/Attr on Focus, and suppresses weapon pseudos", () => {
@@ -552,7 +737,14 @@ Allocates Augmented Flesh
       )?.disabled,
     ).toBe(false);
     expect(
-      filters.find((f) => f.tradeId[0] === "item.total_item_rarity")?.disabled,
+      filters.find((f) => f.tradeId[0] === "item.total_item_rarity"),
+    ).toBeUndefined();
+    expect(
+      filters.find(
+        (f) =>
+          f.statRef === "#% increased Rarity of Items found" &&
+          f.tag === FilterTag.Explicit,
+      )?.disabled,
     ).toBe(false);
 
     const fracturedItem = parseItem(`Item Class: Amulets

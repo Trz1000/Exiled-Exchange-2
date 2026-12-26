@@ -196,7 +196,6 @@ export const _INTERNAL_TRADE_IDS = [
   "item.runic_ward",
   "item.duplicates",
   "item.elemental_attack_damage",
-  "item.total_item_rarity",
 ] as const;
 
 export type InternalTradeId = (typeof INTERNAL_TRADE_IDS)[number];

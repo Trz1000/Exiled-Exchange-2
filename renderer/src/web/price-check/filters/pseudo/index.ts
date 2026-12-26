@@ -1,5 +1,5 @@
 import { pseudoStatByRef, stat, Stat, StatBetter } from "@/assets/data";
-import { ItemCategory, ItemRarity } from "@/parser";
+import { ItemRarity } from "@/parser";
 import { WEAPON } from "@/parser/meta";
 import {
   EXPLICIT_MOD_TYPES,
@@ -82,11 +82,6 @@ export const ELEMENTAL_ATTACK_DAMAGE_REFS = [
 const ELEMENTAL_ATTACK_DAMAGE_SET = new Set<string>(
   ELEMENTAL_ATTACK_DAMAGE_REFS,
 );
-
-export const ITEM_RARITY_PSEUDO_REF =
-  "#% total increased Rarity of Items found";
-
-export const ITEM_RARITY_REF = stat("#% increased Rarity of Items found");
 
 interface PseudoRule {
   group?: string;
@@ -617,7 +612,6 @@ export function filterPseudo(ctx: FiltersCreationContext) {
   }
 
   filterElementalAttackDamage(ctx, isWeapon);
-  filterItemRarity(ctx);
 }
 
 function filterElementalAttackDamage(
@@ -675,76 +669,6 @@ function filterElementalAttackDamage(
   }
 
   const consumed = new Set(eleAttackStats);
-  ctx.statsByType = ctx.statsByType.filter((calc) => !consumed.has(calc));
-}
-
-function filterItemRarity(ctx: FiltersCreationContext) {
-  if (
-    ctx.item.rarity === ItemRarity.Unique ||
-    ctx.item.category === ItemCategory.Map ||
-    ctx.item.category === ItemCategory.Tablet
-  ) {
-    return;
-  }
-
-  const rarityStats = ctx.statsByType.filter(
-    (calc) =>
-      calc.stat.ref === ITEM_RARITY_REF &&
-      (EXPLICIT_MOD_TYPES.has(calc.type) ||
-        calc.type === ModifierType.Implicit ||
-        calc.type === ModifierType.Enchant) &&
-      calc.sources.some((source) => source.contributes != null),
-  );
-  if (!rarityStats.length) return;
-
-  const rarityWithTotals = rarityStats
-    .map((calc) => ({
-      calc,
-      total: calc.sources.reduce(
-        (sum, source) => sum + (source.contributes?.value ?? 0),
-        0,
-      ),
-    }))
-    .sort((a, b) => b.total - a.total);
-
-  const allSources = rarityWithTotals.flatMap(({ calc }) =>
-    calc.sources.filter((source) => source.contributes != null),
-  );
-  const totalValue = allSources.reduce(
-    (sum, source) => sum + (source.contributes?.value ?? 0),
-    0,
-  );
-  if (!allSources.length || totalValue <= 0) return;
-
-  const pseudoStat: Stat = {
-    ref: ITEM_RARITY_PSEUDO_REF,
-    matchers: [{ string: ITEM_RARITY_PSEUDO_REF }],
-    trade: { ids: { pseudo: ["item.total_item_rarity"] } },
-    better: StatBetter.PositiveRoll,
-  };
-
-  const pseudoFilter = calculatedStatToFilter(
-    {
-      stat: pseudoStat,
-      type: ModifierType.Pseudo,
-      sources: allSources,
-    },
-    ctx.searchInRange,
-    ctx.item,
-  );
-  const autoSelectRarity =
-    ctx.item.category === ItemCategory.Ring ||
-    ctx.item.category === ItemCategory.Amulet;
-  pseudoFilter.disabled = Boolean(pseudoFilter.hidden) || !autoSelectRarity;
-  ctx.filters.push(pseudoFilter);
-
-  for (const { calc } of rarityWithTotals) {
-    ctx.filters.push(
-      calculatedStatToFilter(calc, ctx.searchInRange, ctx.item, true),
-    );
-  }
-
-  const consumed = new Set(rarityStats);
   ctx.statsByType = ctx.statsByType.filter((calc) => !consumed.has(calc));
 }
 

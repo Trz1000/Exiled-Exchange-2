@@ -701,6 +701,11 @@ const SPIRIT_CATEGORIES = new Set<ItemCategory>([
   ItemCategory.BodyArmour,
 ]);
 
+const ITEM_RARITY_CATEGORIES = new Set<ItemCategory>([
+  ItemCategory.Ring,
+  ItemCategory.Amulet,
+]);
+
 export function finalFilterTweaks(ctx: FiltersCreationContext) {
   const { item } = ctx;
 
@@ -823,8 +828,16 @@ export function finalFilterTweaks(ctx: FiltersCreationContext) {
 
   if (item.rarity !== ItemRarity.Unique && !item.isVeiled && item.category) {
     for (const filter of ctx.filters) {
-      if (filter.hidden || (filter.roll != null && filter.roll.value <= 0)) {
+      if (filter.hidden) {
         continue;
+      }
+      if (filter.roll != null) {
+        const signedValue = filter.roll.isNegated
+          ? -filter.roll.value
+          : filter.roll.value;
+        if (signedValue <= 0) {
+          continue;
+        }
       }
 
       const isFlatPhysAttack =
@@ -844,8 +857,15 @@ export function finalFilterTweaks(ctx: FiltersCreationContext) {
         (filter.tag === FilterTag.Explicit ||
           filter.tag === FilterTag.Enchant ||
           filter.tag === FilterTag.Corrupted);
+      const isItemRarity =
+        ITEM_RARITY_CATEGORIES.has(item.category) &&
+        filter.statRef === "#% increased Rarity of Items found" &&
+        (filter.tag === FilterTag.Explicit ||
+          filter.tag === FilterTag.Implicit ||
+          filter.tag === FilterTag.Enchant ||
+          filter.tag === FilterTag.Corrupted);
 
-      if (isFlatPhysAttack || isSkillLevel || isSpirit) {
+      if (isFlatPhysAttack || isSkillLevel || isSpirit || isItemRarity) {
         filter.disabled = false;
       }
     }

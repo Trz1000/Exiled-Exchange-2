@@ -44,4 +44,46 @@ describe("useTradeApi", () => {
     const result = __testExports.splitJsonBlob(blob, blobSchema);
     expect(result).toHaveLength(1);
   });
+
+  it("smartCurrencyValue uses Divine -> Chaos -> Exalted ladder", () => {
+    const rates = { chaos: 25, exalted: 350 };
+
+    // >= 1.05 div stays in div
+    expect(__testExports.smartCurrencyValue(3.2, rates)).toEqual({
+      min: 3.2,
+      max: 3.2,
+      currency: "div",
+    });
+
+    // 0.95..1.05 div snaps cleanly to 1 div
+    expect(__testExports.smartCurrencyValue(0.98, rates)).toEqual({
+      min: 1,
+      max: 1,
+      currency: "div",
+    });
+
+    // Mid-value (< 1 div, >= 1 c) displays in Chaos, never hundreds of Exalts
+    const mid = __testExports.smartCurrencyValue(0.56, rates);
+    expect(mid.currency).toBe("chaos");
+    expect(mid.min).toBeCloseTo(14, 5);
+
+    // Small value (< 1 c) falls back to Exalted
+    const small = __testExports.smartCurrencyValue(0.02, rates);
+    expect(small.currency).toBe("exalted");
+    expect(small.min).toBeCloseTo(7, 5);
+  });
+
+  it("parseOverviewSlice parses both mid-array and final slices", () => {
+    const midSlice =
+      '{"type":"Currency","lines":[{"name":"Chaos Orb","primaryValue":0.04,"detailsId":"chaos-orb"}]},';
+    const lastSlice =
+      '{"type":"Verisium","lines":[{"name":"Celestial Alloy","primaryValue":0.56,"detailsId":"celestial-alloy"}]}]}';
+
+    expect(__testExports.parseOverviewSlice(midSlice)?.lines?.[0].name).toBe(
+      "Chaos Orb",
+    );
+    expect(__testExports.parseOverviewSlice(lastSlice)?.lines?.[0].name).toBe(
+      "Celestial Alloy",
+    );
+  });
 });

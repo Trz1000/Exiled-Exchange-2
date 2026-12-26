@@ -75,6 +75,54 @@ export interface CurrencyValue {
   currency: "chaos" | "exalted" | "div";
 }
 
+export interface ExchangeRates {
+  chaos?: number;
+  exalted?: number;
+}
+
+export interface PriceIndexEntry {
+  name: string;
+  normalizedName: string;
+  variant?: string;
+  ns: string;
+  primaryValue: number;
+  url: string;
+}
+
+/**
+ * 3-tier smart currency ladder (Divine -> Chaos -> Exalted) using live rates.
+ * Avoids unreadable large Exalted numbers while keeping sub-chaos drops clear.
+ */
+export function smartCurrencyValue(
+  divValue: number,
+  rates: ExchangeRates,
+): CurrencyValue {
+  const safeVal = Math.max(0, divValue);
+  if (safeVal >= 0.95) {
+    if (safeVal <= 1.05) {
+      return { min: 1, max: 1, currency: "div" };
+    }
+    return { min: safeVal, max: safeVal, currency: "div" };
+  }
+
+  const chaosRate = rates.chaos;
+  const exaltedRate = rates.exalted;
+
+  if (chaosRate && chaosRate > 0) {
+    const chaosVal = safeVal * chaosRate;
+    if (chaosVal >= 1 || !exaltedRate || exaltedRate <= 0) {
+      return { min: chaosVal, max: chaosVal, currency: "chaos" };
+    }
+  }
+
+  if (exaltedRate && exaltedRate > 0) {
+    const exVal = safeVal * exaltedRate;
+    return { min: exVal, max: exVal, currency: "exalted" };
+  }
+
+  return { min: safeVal, max: safeVal, currency: "div" };
+}
+
 export interface CoreCurrency {
   id: "exalted" | "chaos" | "div";
   abbrev: string;
@@ -146,9 +194,15 @@ export const usePoeninja = createGlobalState(() => {
   const xchgRateCurrency = shallowRef<"chaos" | "exalted" | undefined>(
     undefined,
   );
+  /**
+   * All known currency/div rates (chaos, exalted) for smart 3-tier display
+   */
+  const allRates = shallowRef<ExchangeRates>({});
+  const dbVersion = shallowRef(0);
 
   const isLoading = shallowRef(false);
   let PRICES_DB: PriceDatabase = [];
+  let priceIndexCache: PriceIndexEntry[] | null = null;
   let lastUpdateTime = 0;
   let downloadController: AbortController | undefined;
   let lastInterestTime = 0;
@@ -207,9 +261,14 @@ export const usePoeninja = createGlobalState(() => {
       const ninjaXchg = parseXchg(jsonBlob);
 
       PRICES_DB = splitJsonBlob(jsonBlob, ninjaSchema);
+      priceIndexCache = null;
 
       // TODO: update to search for requested currency instead of divine
       const divineRates = ninjaXchg.rates;
+      allRates.value = {
+        chaos: divineRates?.chaos,
+        exalted: divineRates?.exalted,
+      };
       const preferred = selectedCoreCurrency.value;
 
       if (divineRates && Object.values(divineRates).some((v) => v >= 10)) {
@@ -228,6 +287,7 @@ export const usePoeninja = createGlobalState(() => {
 
       // Clear cache
       priceCache = new Map<string, CurrencyValue>();
+      dbVersion.value++;
 
       lastUpdateTime = Date.now();
     } catch (e) {
@@ -341,6 +401,68 @@ export const usePoeninja = createGlobalState(() => {
     return { min: value, max: value, currency: "div" };
   }
 
+  function smartCurrency(value: number): CurrencyValue {
+    return smartCurrencyValue(value, allRates.value);
+  }
+
+  function getPriceIndex(): readonly PriceIndexEntry[] {
+    if (priceIndexCache) return priceIndexCache;
+    const entries: PriceIndexEntry[] = [];
+    const seenExact = new Set<string>();
+    const leagueSlug = selectedLeagueToUrl(false);
+
+    for (const { ns, url, lines } of PRICES_DB) {
+      const parsed = parseOverviewSlice(lines);
+      if (!parsed || !Array.isArray(parsed.lines)) continue;
+      for (const line of parsed.lines) {
+        if (!line.name || typeof line.primaryValue !== "number") continue;
+        const normalizedName = line.name.toLowerCase();
+        // Prefer non-variant entries or first seen per exact (name, variant)
+        const key = `${normalizedName}|${line.variant ?? ""}`;
+        if (seenExact.has(key)) continue;
+        seenExact.add(key);
+        entries.push({
+          name: line.name,
+          normalizedName,
+          variant: line.variant,
+          ns,
+          primaryValue: line.primaryValue,
+          url: `https://poe.ninja/poe2/economy/${leagueSlug}/${url}/${line.detailsId}`,
+        });
+      }
+    }
+
+    // Ensure the 3 core trade currencies always resolve cleanly even when
+    // poe.ninja omits the primary denomination (Divine Orb) from Currency lines.
+    const coreFallbacks: Array<{ name: string; value: number | undefined }> = [
+      { name: "Divine Orb", value: 1 },
+      {
+        name: "Chaos Orb",
+        value: allRates.value.chaos ? 1 / allRates.value.chaos : undefined,
+      },
+      {
+        name: "Exalted Orb",
+        value: allRates.value.exalted ? 1 / allRates.value.exalted : undefined,
+      },
+    ];
+    for (const core of coreFallbacks) {
+      const norm = core.name.toLowerCase();
+      if (core.value != null && !seenExact.has(`${norm}|`)) {
+        seenExact.add(`${norm}|`);
+        entries.push({
+          name: core.name,
+          normalizedName: norm,
+          ns: "ITEM",
+          primaryValue: core.value,
+          url: `https://poe.ninja/poe2/economy/${leagueSlug}/currency`,
+        });
+      }
+    }
+
+    priceIndexCache = entries;
+    return entries;
+  }
+
   function divineToCore(count: number) {
     return count * (xchgRate.value || 9999);
   }
@@ -439,7 +561,9 @@ export const usePoeninja = createGlobalState(() => {
 
   watch(leagues.selectedId, () => {
     xchgRate.value = undefined;
+    allRates.value = {};
     PRICES_DB = [];
+    priceIndexCache = null;
     load(true);
   });
 
@@ -447,15 +571,21 @@ export const usePoeninja = createGlobalState(() => {
     if (curr === prev) return;
     xchgRateCurrency.value = curr ?? "exalted";
     xchgRate.value = undefined;
+    allRates.value = {};
     PRICES_DB = [];
+    priceIndexCache = null;
     load(true);
   });
 
   return {
     xchgRate: readonly(xchgRate),
     xchgRateCurrency: readonly(selectedCoreCurrency),
+    allRates: readonly(allRates),
+    dbVersion: readonly(dbVersion),
     findPriceByQuery,
     autoCurrency,
+    smartCurrency,
+    getPriceIndex,
     queuePricesFetch,
     cachedCurrencyByQuery,
     initialLoading: () => isLoading.value && !PRICES_DB.length,
@@ -566,9 +696,30 @@ export function displayRounding(
   return Math.round(value).toString();
 }
 
+function parseOverviewSlice(lines: string): {
+  type?: string;
+  lines?: Array<NinjaDenseExchangeInfo | NinjaDenseStashInfo>;
+} | null {
+  const candidates = [
+    lines.trim(),
+    lines.replace(/,\s*$/, ""),
+    lines.replace(/\]\s*\}\s*$/, ""),
+  ];
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate);
+    } catch {
+      // try next slice suffix trim
+    }
+  }
+  return null;
+}
+
 // Disable since this is export for tests
 // eslint-disable-next-line @typescript-eslint/naming-convention
 export const __testExports = {
   parseXchg,
   splitJsonBlob,
+  smartCurrencyValue,
+  parseOverviewSlice,
 };

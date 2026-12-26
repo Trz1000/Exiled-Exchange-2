@@ -37,6 +37,7 @@ import {
 } from "./utils";
 import { PriceCheckWidget, DelveGridWidget } from "@/web/overlay/interfaces";
 import { ItemCheckWidget } from "../item-check/widget.js";
+import type { ExpeditionOverlayWidget } from "../expedition-overlay/widget";
 
 import UiRadio from "@/web/ui/UiRadio.vue";
 import HotkeysGeneric, { HotkeySchema } from "../settings/HotkeysGeneric.vue";
@@ -56,7 +57,11 @@ const hotkeys = computed<HotkeySchema[]>(() => {
     "delve-grid",
     props.config,
   )!;
-  return [
+  const expeditionWidget = findWidget<ExpeditionOverlayWidget>(
+    "expedition-overlay",
+    props.config,
+  );
+  const list: HotkeySchema[] = [
     {
       translationKey: "price_check.name",
       items: [
@@ -91,6 +96,22 @@ const hotkeys = computed<HotkeySchema[]>(() => {
       config: _configModelValue(delveGridWidget, "toggleKey"),
     },
   ];
+  if (expeditionWidget) {
+    list.push({
+      translationKey: "expedition_overlay.name",
+      items: [
+        {
+          translationKey: "expedition_overlay.toggle_hotkey",
+          config: _configModelValue(expeditionWidget, "toggleKey"),
+        },
+        {
+          translationKey: "expedition_overlay.scan_hotkey",
+          config: _configModelValue(expeditionWidget, "scanKey"),
+        },
+      ],
+    });
+  }
+  return list;
 });
 
 const stashScroll = configModelValue(() => props.config, "stashScroll");

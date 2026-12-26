@@ -1,0 +1,489 @@
+import fs from "fs";
+import path from "path";
+import { describe, expect, it, vi } from "vitest";
+import type { ExpeditionOcrRow } from "@ipc/types";
+import type { PriceIndexEntry } from "@/web/background/Prices";
+import {
+  buildDatasetIndex,
+  type ExpeditionDataset,
+} from "@/web/expedition-overlay/expedition-data";
+import {
+  formatCompactAmount,
+  isGenericUnpricedReward,
+  matchExpeditionRows,
+  parseRewardLine,
+} from "@/web/expedition-overlay/expedition-matcher";
+import type * as ConfigModule from "@/web/Config";
+import {
+  computeCaptureRect,
+  cropBgraWithHash,
+  detectRowGildedTiles,
+  downscaleBgraIfNeeded,
+  encodeTopDownBgraBmp,
+  hasParchmentPanel,
+} from "../../../main/src/expedition/pixel-analysis";
+
+vi.mock("@/web/overlay/widget-registry.js", () => ({
+  registry: {
+    widgets: [
+      {
+        widget: {
+          type: "price-check",
+          instances: "single",
+          initInstance: () => ({
+            wmId: 1,
+            wmType: "price-check",
+            wmTitle: "",
+            wmWants: "hide",
+            wmZorder: "exclusive",
+            wmFlags: ["hide-on-blur", "menu::skip"],
+            defaultAllSelected: false,
+            listingType: "securable",
+            defaultCurrency: null,
+          }),
+        },
+      },
+    ],
+  },
+}));
+
+const datasetRaw = JSON.parse(
+  fs.readFileSync(
+    path.resolve(__dirname, "../../public/data/en/expedition-runes.json"),
+    "utf8",
+  ),
+) as ExpeditionDataset;
+const dataset = buildDatasetIndex(datasetRaw);
+
+const SAMPLE_RATES = { chaos: 25, exalted: 350 };
+
+const SAMPLE_PRICES: PriceIndexEntry[] = [
+  {
+    name: "Divine Orb",
+    normalizedName: "divine orb",
+    ns: "ITEM",
+    primaryValue: 1,
+    url: "https://poe.ninja/poe2/economy/test/currency",
+  },
+  {
+    name: "Chaos Orb",
+    normalizedName: "chaos orb",
+    ns: "ITEM",
+    primaryValue: 1 / 25,
+    url: "https://poe.ninja/poe2/economy/test/currency",
+  },
+  {
+    name: "Exalted Orb",
+    normalizedName: "exalted orb",
+    ns: "ITEM",
+    primaryValue: 1 / 350,
+    url: "https://poe.ninja/poe2/economy/test/currency",
+  },
+  {
+    name: "Greater Exalted Orb",
+    normalizedName: "greater exalted orb",
+    ns: "ITEM",
+    primaryValue: 0.02, // 7 ex each
+    url: "https://poe.ninja/poe2/economy/test/currency",
+  },
+  {
+    name: "Uhtred's Saga",
+    normalizedName: "uhtred's saga",
+    ns: "ITEM",
+    primaryValue: 3.2,
+    url: "https://poe.ninja/poe2/economy/test/omens",
+  },
+  {
+    name: "Celestial Alloy",
+    normalizedName: "celestial alloy",
+    ns: "ITEM",
+    primaryValue: 0.56, // 14 c
+    url: "https://poe.ninja/poe2/economy/test/verisium",
+  },
+  {
+    name: "Ancient Rune of Decay",
+    normalizedName: "ancient rune of decay",
+    ns: "ITEM",
+    primaryValue: 0.008, // 2.8 ex
+    url: "https://poe.ninja/poe2/economy/test/runes",
+  },
+  {
+    name: "Ancient Rune of Detonation",
+    normalizedName: "ancient rune of detonation",
+    ns: "ITEM",
+    primaryValue: 0.08, // 2 c each
+    url: "https://poe.ninja/poe2/economy/test/runes",
+  },
+  {
+    name: "Uncut Skill Gem (Level 20)",
+    normalizedName: "uncut skill gem (level 20)",
+    ns: "ITEM",
+    primaryValue: 3.1,
+    url: "https://poe.ninja/poe2/economy/test/uncut-gems",
+  },
+];
+
+function makeOcrRow(
+  text: string,
+  rowIdx: number,
+  gildedIndices: number[] = [],
+  detectedTileCount = 4,
+): ExpeditionOcrRow {
+  const rowTop = 0.14 + rowIdx * 0.07;
+  return {
+    text,
+    y: rowTop + 0.015,
+    height: 0.025,
+    rowTop,
+    rowHeight: 0.055,
+    textXLeft: 0.18,
+    xRight: 0.3,
+    gildedIndices,
+    detectedTileCount,
+  };
+}
+
+describe("expedition overlay - dataset & parsing", () => {
+  it("loads all 34 runeshapes and 324 PoE2DB recipes", () => {
+    expect(Object.keys(dataset.runes)).toHaveLength(34);
+    expect(dataset.recipes.length).toBeGreaterThanOrEqual(320);
+    expect(dataset.runes.Opulent?.rating).toBe("great");
+    expect(dataset.runes.Opulent?.tier).toBe("gold");
+    expect(dataset.runes.Oath?.rating).toBe("caution");
+  });
+
+  it("parses Fontin serif OCR stack-prefix misreads cleanly", () => {
+    expect(parseRewardLine("IX Ancient Rune of Decay")).toMatchObject({
+      qty: 1,
+      name: "Ancient Rune of Decay",
+      isUnmarketableSkill: false,
+    });
+    expect(parseRewardLine("lx Celestial Alloy")).toMatchObject({
+      qty: 1,
+      name: "Celestial Alloy",
+    });
+    expect(parseRewardLine("l0x Chaos Orb")).toMatchObject({
+      qty: 10,
+      name: "Chaos Orb",
+    });
+    expect(parseRewardLine("Divine Orb x3")).toMatchObject({
+      qty: 3,
+      name: "Divine Orb",
+    });
+    expect(parseRewardLine("Level 20 Uncut Skill Gem")).toMatchObject({
+      qty: 1,
+      name: "Uncut Skill Gem (Level 20)",
+      level: 20,
+    });
+    expect(parseRewardLine("Skill Level 20: Rain of Blades")).toMatchObject({
+      qty: 1,
+      name: "Rain of Blades",
+      level: 20,
+      isUnmarketableSkill: true,
+    });
+  });
+
+  it("identifies generic unpriced reward pools", () => {
+    expect(isGenericUnpricedReward("Unique Jewellery")).toBe(true);
+    expect(isGenericUnpricedReward("Unique Ring")).toBe(true);
+    expect(isGenericUnpricedReward("Random Currency")).toBe(true);
+    expect(isGenericUnpricedReward("Ancient Rune of Decay")).toBe(false);
+  });
+
+  it("formats compact amounts cleanly without redundant currency words", () => {
+    expect(formatCompactAmount({ min: 3.24, max: 3.24, currency: "div" })).toBe(
+      "3.2",
+    );
+    expect(formatCompactAmount({ min: 14.3, max: 14.3, currency: "chaos" })).toBe(
+      "14",
+    );
+    expect(
+      formatCompactAmount({ min: 0.4, max: 0.4, currency: "exalted" }),
+    ).toBe("<1");
+  });
+});
+
+describe("expedition overlay - pricing, smart currency & gilded rune matching", () => {
+  it("prices rows using Div -> Chaos -> Exalted, marks Best, and resolves gilded runes", () => {
+    const ocrRows: ExpeditionOcrRow[] = [
+      makeOcrRow("1x Uhtred's Saga", 0, [], 6),
+      makeOcrRow("1x Celestial Alloy", 1, [4], 7), // Power (great)
+      makeOcrRow("3x Ancient Rune of Detonation", 2, [3], 4), // Opulent (great, gold)
+      makeOcrRow("IX Ancient Rune of Decav", 3, [2], 4), // typo -> Decay, gilded[2] = Arcane
+      makeOcrRow("Unique Jewellery", 4, [2], 4), // unpriced, gilded[2] = Wisdom (good)
+      makeOcrRow("3x Greater Exalted Orb (Level 20)", 5, [], 5), // fallback strip (Level 20)
+      makeOcrRow("Skill Level 20: Rain of Blades", 6, [0], 6), // unmarketable skill
+      makeOcrRow("C.aOimü0W6", 7, [], 0), // pure OCR garbage -> filtered out
+    ];
+
+    const matched = matchExpeditionRows(
+      ocrRows,
+      SAMPLE_PRICES,
+      dataset,
+      SAMPLE_RATES,
+    );
+
+    // Garbage line is filtered out; 7 real reward rows remain
+    expect(matched).toHaveLength(7);
+
+    // Row 0: 3.2 div (Best)
+    expect(matched[0].price?.currency).toBe("div");
+    expect(matched[0].formattedAmount).toBe("3.2");
+    expect(matched[0].isBest).toBe(true);
+
+    // Row 1: Celestial Alloy -> 14 c, gilded Power (great)
+    expect(matched[1].price?.currency).toBe("chaos");
+    expect(matched[1].formattedAmount).toBe("14");
+    expect(matched[1].priceTier).toBe("high-chaos");
+    expect(matched[1].isBest).toBe(false);
+    expect(matched[1].gildedRunes.map((r) => r.name)).toEqual(["Power"]);
+    expect(matched[1].gildedRunes[0].rating).toBe("great");
+
+    // Row 2: 3x Ancient Rune of Detonation -> 3 * 2c = 6 c, gilded Opulent
+    expect(matched[2].price?.currency).toBe("chaos");
+    expect(matched[2].formattedAmount).toBe("6");
+    expect(matched[2].gildedRunes.map((r) => r.name)).toEqual(["Opulent"]);
+    expect(matched[2].gildedRunes[0].tier).toBe("gold");
+
+    // Row 3: OCR typo "IX Ancient Rune of Decav" -> 1x Ancient Rune of Decay (~2.8 ex)
+    expect(matched[3].displayName).toBe("Ancient Rune of Decay");
+    expect(matched[3].qty).toBe(1);
+    expect(matched[3].price?.currency).toBe("exalted");
+    expect(matched[3].formattedAmount).toBe("2.8");
+    expect(matched[3].gildedRunes.map((r) => r.name)).toEqual(["Arcane"]);
+
+    // Row 4: Unique Jewellery -> unpriced ("—"), still gets gilded Wisdom
+    expect(matched[4].price).toBeNull();
+    expect(matched[4].formattedAmount).toBe("—");
+    expect(matched[4].gildedRunes.map((r) => r.name)).toEqual(["Wisdom"]);
+    expect(matched[4].gildedRunes[0].rating).toBe("good");
+
+    // Row 5: 3x Greater Exalted Orb (Level 20) -> strips (Level 20), 3 * 0.02 = 0.06 div = 1.5 c
+    expect(matched[5].price?.currency).toBe("chaos");
+    expect(matched[5].formattedAmount).toBe("1.5");
+
+    // Row 6: Skill Level 20: Rain of Blades -> unpriced
+    expect(matched[6].price).toBeNull();
+    expect(matched[6].formattedAmount).toBe("—");
+  });
+
+  it("supports multiple gilded runes on the same row sorted by priority", () => {
+    // Mirror of Kalandra runes (9): ['Power', 'Opulent', 'Time', 'Oath', 'Death', 'Soul', 'Bond', 'Earth', 'Stone']
+    const ocrRows = [makeOcrRow("1x Mirror of Kalandra", 0, [7, 3, 1], 9)];
+    const matched = matchExpeditionRows(
+      ocrRows,
+      SAMPLE_PRICES,
+      dataset,
+      SAMPLE_RATES,
+    );
+    expect(matched).toHaveLength(1);
+    // Priority order: great (Opulent) -> caution (Oath) -> neutral (Earth)
+    expect(matched[0].gildedRunes.map((r) => r.name)).toEqual([
+      "Opulent",
+      "Oath",
+      "Earth",
+    ]);
+  });
+
+  it("falls back to generic Gilded label when detected tile count mismatches recipe length", () => {
+    // Ancient Rune of Decay has 4 runes; if only 3 plates are detected, don't guess shifted rune names
+    const ocrRows = [makeOcrRow("1x Ancient Rune of Decay", 0, [1], 3)];
+    const matched = matchExpeditionRows(
+      ocrRows,
+      SAMPLE_PRICES,
+      dataset,
+      SAMPLE_RATES,
+    );
+    expect(matched).toHaveLength(1);
+    expect(matched[0].gildedRunes).toHaveLength(1);
+    expect(matched[0].gildedRunes[0].name).toBe("Gilded");
+  });
+
+  it("migrates older fork configs and strips transient calibration flags", async () => {
+    const actualConfig =
+      await vi.importActual<typeof ConfigModule>("@/web/Config");
+    const legacy = actualConfig.defaultConfig();
+    legacy.forkConfigVersion = 1;
+    legacy.widgets = legacy.widgets.filter(
+      (w) => w.wmType !== "expedition-overlay",
+    );
+
+    const upgraded = actualConfig.__testExports.upgradeConfig(legacy);
+    expect(upgraded.forkConfigVersion).toBe(2);
+    const widget = upgraded.widgets.find(
+      (w) => w.wmType === "expedition-overlay",
+    ) as { enabled?: boolean; mode?: string; wmFlags: string[]; wmWants: string } | undefined;
+    expect(widget).toBeDefined();
+    expect(widget?.enabled).toBe(false);
+    expect(widget?.mode).toBe("auto");
+
+    // Verify transient calibration flag & stale wmWants are cleaned on load
+    widget!.wmFlags.push("expedition::calibrating");
+    widget!.wmWants = "show";
+    const reloaded = actualConfig.__testExports.upgradeConfig(upgraded);
+    const reloadedWidget = reloaded.widgets.find(
+      (w) => w.wmType === "expedition-overlay",
+    )!;
+    expect(reloadedWidget.wmFlags).not.toContain("expedition::calibrating");
+    expect(reloadedWidget.wmWants).toBe("hide");
+  });
+});
+
+describe("expedition pixel analysis (main-process image helpers)", () => {
+  it("computes height-proportional auto capture rect across aspect ratios", () => {
+    const r1080 = computeCaptureRect(1920, 1080, null);
+    const rUltra = computeCaptureRect(3440, 1440, null);
+    expect(r1080.x).toBe(0);
+    expect(r1080.width).toBe(Math.round(1080 * 0.6));
+    expect(rUltra.x).toBe(0);
+    expect(rUltra.width).toBe(Math.round(1440 * 0.6));
+
+    const custom = computeCaptureRect(1920, 1080, {
+      x: 0.1,
+      y: 0.2,
+      width: 0.3,
+      height: 0.5,
+    });
+    expect(custom).toEqual({ x: 192, y: 216, width: 576, height: 540 });
+
+    // Non-finite custom region values safely fall back to auto region
+    const invalid = computeCaptureRect(1920, 1080, {
+      x: Number.NaN,
+      y: 0,
+      width: Number.POSITIVE_INFINITY,
+      height: 0.5,
+    });
+    expect(invalid).toEqual(r1080);
+
+    // Downscaler enforces maxDim cleanly
+    const bigBuf = Buffer.alloc(300 * 100 * 4, 128);
+    const scaled = downscaleBgraIfNeeded(bigBuf, 300, 100, 150);
+    expect(scaled.width).toBe(150);
+    expect(scaled.height).toBe(50);
+    expect(scaled.scale).toBeCloseTo(0.5, 5);
+  });
+
+  it("distinguishes warm parchment panels from dark gameplay backgrounds", () => {
+    const w = 200;
+    const h = 200;
+    const dark = Buffer.alloc(w * h * 4, 24);
+    expect(hasParchmentPanel(dark, w, h)).toBe(false);
+
+    // Fill warm tan parchment BGRA: B=155, G=185, R=205
+    const warm = Buffer.alloc(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      warm[i * 4] = 155;
+      warm[i * 4 + 1] = 185;
+      warm[i * 4 + 2] = 205;
+      warm[i * 4 + 3] = 255;
+    }
+    expect(hasParchmentPanel(warm, w, h)).toBe(true);
+  });
+
+  it("detects frame hash changes and encodes valid 32-bpp top-down BMP header", () => {
+    const w = 100;
+    const h = 80;
+    const bufA = Buffer.alloc(w * h * 4, 64);
+    const bufB = Buffer.alloc(w * h * 4, 64);
+    bufB.fill(200, 10 * w * 4, 30 * w * 4);
+
+    const cropA = cropBgraWithHash(bufA, w, h, { x: 0, y: 0, width: 80, height: 60 });
+    const cropA2 = cropBgraWithHash(bufA, w, h, { x: 0, y: 0, width: 80, height: 60 });
+    const cropB = cropBgraWithHash(bufB, w, h, { x: 0, y: 0, width: 80, height: 60 });
+
+    expect(cropA.hash).toBe(cropA2.hash);
+    expect(cropA.hash).not.toBe(cropB.hash);
+
+    const bmp = encodeTopDownBgraBmp(cropA.data, cropA.width, cropA.height);
+    expect(bmp[0]).toBe(0x42);
+    expect(bmp[1]).toBe(0x4d);
+    expect(bmp.readUInt32LE(2)).toBe(54 + cropA.data.length);
+    expect(bmp.readInt32LE(18)).toBe(80);
+    expect(bmp.readInt32LE(22)).toBe(-60);
+    expect(bmp.readUInt16LE(28)).toBe(32);
+  });
+
+  it("detects gilded outer cages while ignoring non-gilded interior Opulent gold ink", () => {
+    const w = 420;
+    const h = 120;
+    const bgra = Buffer.alloc(w * h * 4);
+
+    const setPx = (x: number, y: number, r: number, g: number, b: number) => {
+      if (x < 0 || x >= w || y < 0 || y >= h) return;
+      const off = (y * w + x) * 4;
+      bgra[off] = b;
+      bgra[off + 1] = g;
+      bgra[off + 2] = r;
+      bgra[off + 3] = 255;
+    };
+
+    // Dark backdrop + parchment strip at y=30..64, x=15..400
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        setPx(x, y, 25, 25, 28);
+      }
+    }
+    for (let y = 30; y <= 64; y++) {
+      for (let x = 15; x <= 400; x++) {
+        setPx(x, y, 205, 185, 155);
+      }
+    }
+    // Horizontal dark row borders at y=29 and y=65
+    for (let x = 15; x <= 400; x++) {
+      setPx(x, 29, 70, 58, 42);
+      setPx(x, 65, 70, 58, 42);
+    }
+
+    // Draw 4 dark-bordered 31x31 rune plates at x=30, 68, 106, 144 (y=32..62)
+    const plateStarts = [30, 68, 106, 144];
+    for (let slot = 0; slot < plateStarts.length; slot++) {
+      const x0 = plateStarts[slot];
+      const x1 = x0 + 30;
+      // Dark plate border
+      for (let y = 32; y <= 62; y++) {
+        setPx(x0, y, 65, 52, 38);
+        setPx(x1, y, 65, 52, 38);
+      }
+      for (let x = x0; x <= x1; x++) {
+        setPx(x, 32, 65, 52, 38);
+        setPx(x, 62, 65, 52, 38);
+      }
+      // Interior dark glyph strokes so tile has content
+      for (let y = 40; y <= 54; y++) {
+        for (let x = x0 + 10; x <= x0 + 20; x++) {
+          if (slot === 3) {
+            // Simulate non-gilded Opulent rune: bright gold glyph INSIDE the plate!
+            setPx(x, y, 235, 198, 72);
+          } else {
+            setPx(x, y, 45, 35, 25);
+          }
+        }
+      }
+      // Add bright gold gilded cage strictly OUTSIDE slot 1 and slot 2
+      if (slot === 1 || slot === 2) {
+        for (let y = 31; y <= 63; y++) {
+          setPx(x0 - 2, y, 240, 205, 78);
+          setPx(x0 - 1, y, 240, 205, 78);
+          setPx(x1 + 1, y, 240, 205, 78);
+          setPx(x1 + 2, y, 240, 205, 78);
+        }
+        for (let x = x0; x <= x1; x++) {
+          setPx(x, 30, 240, 205, 78);
+          setPx(x, 64, 240, 205, 78);
+        }
+      }
+    }
+
+    const res = detectRowGildedTiles(
+      bgra,
+      w,
+      h,
+      { text: "1x Ancient Rune of Decay", x: 220, y: 40, width: 160, height: 14 },
+      400,
+    );
+
+    expect(res.detectedTileCount).toBe(4);
+    // Slots 1 & 2 gilded; slot 0 plain and slot 3 interior-gold Opulent NOT gilded!
+    expect(res.gildedIndices).toEqual([1, 2]);
+  });
+});

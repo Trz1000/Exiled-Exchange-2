@@ -16,6 +16,7 @@ import { GameLogWatcher } from "./host-files/GameLogWatcher";
 import { HttpProxy } from "./proxy";
 import { installExtension, VUEJS_DEVTOOLS } from "electron-devtools-installer";
 import { FileWriter } from "./host-files/FileWriter";
+import { ExpeditionScanner } from "./expedition/ExpeditionScanner";
 
 if (!app.requestSingleInstanceLock()) {
   app.exit();
@@ -94,6 +95,15 @@ let tray: AppTray;
         const overlay = new OverlayWindow(eventPipe, logger, poeWindow);
         // eslint-disable-next-line no-new
         new OverlayVisibility(eventPipe, overlay, gameConfig);
+        const expeditionScanner = new ExpeditionScanner(
+          logger,
+          eventPipe,
+          poeWindow,
+          overlay,
+        );
+        app.on("before-quit", () => {
+          expeditionScanner.dispose();
+        });
         const shortcuts = await Shortcuts.create(
           logger,
           overlay,
@@ -122,6 +132,7 @@ let tray: AppTray;
             appUpdater.checkAtStartup();
             tray.overlayKey = cfg.overlayKey;
             fileWriter.restart(cfg.libraryAlpha, cfg.libraryOutputPath);
+            expeditionScanner.updateConfig(cfg.expedition);
           },
         );
         uIOhook.start();

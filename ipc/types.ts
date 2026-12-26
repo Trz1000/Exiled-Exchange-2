@@ -1,3 +1,43 @@
+export interface ExpeditionCaptureRegion {
+  /** Normalized 0..1 coordinates relative to the game client area */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ExpeditionHostConfig {
+  enabled: boolean;
+  mode: "auto" | "hotkey";
+  pollIntervalMs: number;
+  customRegion: ExpeditionCaptureRegion | null;
+}
+
+export interface ExpeditionOcrRow {
+  text: string;
+  /** Normalized 0..1 coordinates relative to game client bounds */
+  y: number;
+  height: number;
+  rowTop: number;
+  rowHeight: number;
+  textXLeft: number;
+  xRight: number;
+  /** 0-based rune tile indices with a detected gilded succession cage */
+  gildedIndices: number[];
+  /** Number of rune tiles detected visually on this row */
+  detectedTileCount: number;
+}
+
+export interface ExpeditionScanResult {
+  panelOpen: boolean;
+  manual: boolean;
+  /** Normalized 0..1 right edge of the parchment panel */
+  panelRightX: number;
+  rows: ExpeditionOcrRow[];
+  elapsedMs: number;
+  error?: string;
+}
+
 export interface HostConfig {
   shortcuts: ShortcutAction[];
   restoreClipboard: boolean;
@@ -13,6 +53,7 @@ export interface HostConfig {
   libraryOutputPath: string | null;
   initialDelay: number;
   hideOverlayOnBlur: boolean;
+  expedition?: ExpeditionHostConfig;
 }
 
 export interface ShortcutAction {
@@ -95,7 +136,9 @@ export type IpcEvent =
   | IpcConfigChanged
   | IpcUserAction
   | IpcWriteToFile
-  | IpcReparseLog;
+  | IpcReparseLog
+  | IpcExpeditionScan
+  | IpcExpeditionResult;
 
 export type IpcEventPayload<
   Name extends IpcEvent["name"],
@@ -209,6 +252,18 @@ type IpcGameLog = Event<
 >;
 
 type IpcReparseLog = Event<"CLIENT->MAIN::re-parse-log">;
+
+type IpcExpeditionScan = Event<
+  "CLIENT->MAIN::expedition-scan",
+  {
+    action: "scan" | "clear";
+  }
+>;
+
+type IpcExpeditionResult = Event<
+  "MAIN->OVERLAY::expedition-result",
+  ExpeditionScanResult
+>;
 
 type IpcUpdaterState = Event<"MAIN->CLIENT::updater-state", UpdateInfo>;
 

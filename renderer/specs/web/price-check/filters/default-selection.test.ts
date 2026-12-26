@@ -985,7 +985,7 @@ describe("fork config migration", () => {
       (w) => w.wmType === "price-check",
     ) as PriceCheckWidget;
 
-    expect(upgraded.forkConfigVersion).toBe(1);
+    expect(upgraded.forkConfigVersion).toBeGreaterThanOrEqual(1);
     expect(upgradedPc.defaultAllSelected).toBe(false);
   });
 
@@ -1004,7 +1004,7 @@ describe("fork config migration", () => {
       (w) => w.wmType === "price-check",
     ) as PriceCheckWidget;
 
-    expect(upgraded.forkConfigVersion).toBe(1);
+    expect(upgraded.forkConfigVersion).toBeGreaterThanOrEqual(1);
     expect(upgradedPc.defaultAllSelected).toBe(true);
   });
 });

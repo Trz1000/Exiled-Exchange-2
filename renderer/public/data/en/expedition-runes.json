@@ -1,0 +1,3595 @@
+{
+  "schemaVersion": 1,
+  "runes": {
+    "Adaptive": {
+      "name": "Adaptive",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Adaptation"
+    },
+    "Arcane": {
+      "name": "Arcane",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Extra Energy Shield; Trigger a Stunning nova when Energy Shield is depleted"
+    },
+    "Bait": {
+      "name": "Bait",
+      "tier": "rare",
+      "rating": "neutral",
+      "effect": "Secret fishing runeshape"
+    },
+    "Bloodletting": {
+      "name": "Bloodletting",
+      "tier": "standard",
+      "rating": "caution",
+      "effect": "Life Leech; Cannot have Life Leeched from; Inflicts Corrupted Blood on Hit"
+    },
+    "Bond": {
+      "name": "Bond",
+      "tier": "rare",
+      "rating": "great",
+      "effect": "Rare Monsters may transfer a Mod on death; Increased chance to spawn Rare Monsters; Rare Monsters have more Monster Modifiers"
+    },
+    "Celestial": {
+      "name": "Celestial",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Chance for a Fire Explosion on Death; Chance for a Cold Explosion on Death; Chance for a Lightning Explosion on Death"
+    },
+    "Cold": {
+      "name": "Cold",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Extra Cold Damage"
+    },
+    "Cyclonic": {
+      "name": "Cyclonic",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Chance to inflict Exposure on Hit; Armour Break on Hit; Wither on Hit"
+    },
+    "Death": {
+      "name": "Death",
+      "tier": "rare",
+      "rating": "caution",
+      "effect": "Slain Monsters may merge into stronger Monsters"
+    },
+    "Earth": {
+      "name": "Earth",
+      "tier": "rare",
+      "rating": "neutral",
+      "effect": "Conjures Earthly Spires"
+    },
+    "Electrocuting": {
+      "name": "Electrocuting",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Extra Lightning Damage; Lightning Damage Electrocutes; Shocked Ground Trails"
+    },
+    "Fire": {
+      "name": "Fire",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Extra Fire Damage"
+    },
+    "Life": {
+      "name": "Life",
+      "tier": "rare",
+      "rating": "caution",
+      "effect": "Shared Life"
+    },
+    "Lightning": {
+      "name": "Lightning",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Extra Lightning Damage"
+    },
+    "Momentum": {
+      "name": "Momentum",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Increased Movement Speed; Movement Speed Cannot be Slowed below base"
+    },
+    "Moon": {
+      "name": "Moon",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Conjures moon beams"
+    },
+    "Oath": {
+      "name": "Oath",
+      "tier": "rare",
+      "rating": "caution",
+      "effect": "A Monster summons Allies"
+    },
+    "Opulent": {
+      "name": "Opulent",
+      "tier": "gold",
+      "rating": "great",
+      "effect": "Increased Monster Rarity"
+    },
+    "Power": {
+      "name": "Power",
+      "tier": "rare",
+      "rating": "great",
+      "effect": "Empowered"
+    },
+    "Prismatic": {
+      "name": "Prismatic",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "All Damage can Shock; All Damage can Chill; All Damage can Ignite; Increased Elemental Resistances"
+    },
+    "Protective": {
+      "name": "Protective",
+      "tier": "standard",
+      "rating": "caution",
+      "effect": "Periodically gain Verisium Proximity Shields"
+    },
+    "Rage": {
+      "name": "Rage",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Periodically Enrage"
+    },
+    "Rebirth": {
+      "name": "Rebirth",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Chance to Rebirth on death"
+    },
+    "Sky": {
+      "name": "Sky",
+      "tier": "rare",
+      "rating": "neutral",
+      "effect": "Conjures Elemental Tornados"
+    },
+    "Soul": {
+      "name": "Soul",
+      "tier": "rare",
+      "rating": "caution",
+      "effect": "Union of Souls"
+    },
+    "Stone": {
+      "name": "Stone",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Armoured; Increased Stun Threshold; Earthly Prison"
+    },
+    "Tempest": {
+      "name": "Tempest",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Cannot be Shocked or Chilled; All Damage contributes to chance to Shock and Chill Magnitude"
+    },
+    "Tidal": {
+      "name": "Tidal",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Conjures Tidal Waves"
+    },
+    "Time": {
+      "name": "Time",
+      "tier": "rare",
+      "rating": "great",
+      "effect": "Slain Monsters may respawn as a higher Rarity"
+    },
+    "Toxic": {
+      "name": "Toxic",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Chance to Poison on Hit; Chance for Toxic Volatiles on death; All Damage from Hits Contributes to Poison Magnitude"
+    },
+    "Vision": {
+      "name": "Vision",
+      "tier": "standard",
+      "rating": "caution",
+      "effect": "Reflect Curses; Chance to Reflect Shock; Chance to Reflect Chill"
+    },
+    "Volcanic": {
+      "name": "Volcanic",
+      "tier": "standard",
+      "rating": "neutral",
+      "effect": "Extra Fire Damage; All Damage can Ignite; Ignited Ground Trails"
+    },
+    "Ward": {
+      "name": "Ward",
+      "tier": "rare",
+      "rating": "neutral",
+      "effect": "Protected by Runic Ward"
+    },
+    "Wisdom": {
+      "name": "Wisdom",
+      "tier": "standard",
+      "rating": "good",
+      "effect": "Increased Experience"
+    }
+  },
+  "recipes": [
+    {
+      "name": "Aldur's Legacy",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Wisdom",
+        "Power",
+        "Prismatic",
+        "Fire",
+        "Death",
+        "Earth",
+        "Protective",
+        "Time",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Medved's Boon",
+      "qty": 1,
+      "runes": [
+        "Rage",
+        "Wisdom",
+        "Power",
+        "Prismatic",
+        "Rage",
+        "Volcanic",
+        "Life",
+        "Protective",
+        "Time",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Uhtred's Boon",
+      "qty": 1,
+      "runes": [
+        "Ward",
+        "Wisdom",
+        "Power",
+        "Prismatic",
+        "Lightning",
+        "Soul",
+        "Arcane",
+        "Protective",
+        "Time",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Vorana's Boon",
+      "qty": 1,
+      "runes": [
+        "Death",
+        "Wisdom",
+        "Power",
+        "Prismatic",
+        "Toxic",
+        "Moon",
+        "Tidal",
+        "Protective",
+        "Time",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Olroth's Boon",
+      "qty": 1,
+      "runes": [
+        "Oath",
+        "Wisdom",
+        "Power",
+        "Prismatic",
+        "Cold",
+        "Rebirth",
+        "Adaptive",
+        "Protective",
+        "Time",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Krillson's Bay Key",
+      "qty": 1,
+      "runes": [
+        "Bait",
+        "Bait",
+        "Bait",
+        "Bait",
+        "Bait",
+        "Bait",
+        "Bait",
+        "Bait",
+        "Bait",
+        "Bait"
+      ]
+    },
+    {
+      "name": "Mirror of Kalandra",
+      "qty": 1,
+      "runes": [
+        "Power",
+        "Opulent",
+        "Time",
+        "Oath",
+        "Death",
+        "Soul",
+        "Bond",
+        "Earth",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Hinekora's Lock",
+      "qty": 1,
+      "runes": [
+        "Opulent",
+        "Power",
+        "Ward",
+        "Rebirth",
+        "Bond",
+        "Life",
+        "Time",
+        "Death",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Perfect Chaos Orb",
+      "qty": 3,
+      "runes": [
+        "Adaptive",
+        "Sky",
+        "Oath",
+        "Rage",
+        "Earth",
+        "Power",
+        "Tempest",
+        "Life",
+        "Volcanic"
+      ]
+    },
+    {
+      "name": "Perfect Exalted Orb",
+      "qty": 3,
+      "runes": [
+        "Adaptive",
+        "Life",
+        "Soul",
+        "Stone",
+        "Bond",
+        "Oath",
+        "Power",
+        "Death",
+        "Toxic"
+      ]
+    },
+    {
+      "name": "Divine Orb",
+      "qty": 10,
+      "runes": [
+        "Death",
+        "Soul",
+        "Power",
+        "Life",
+        "Vision",
+        "Celestial",
+        "Toxic",
+        "Prismatic",
+        "Tidal"
+      ]
+    },
+    {
+      "name": "Orb of Annulment",
+      "qty": 3,
+      "runes": [
+        "Cyclonic",
+        "Arcane",
+        "Vision",
+        "Rebirth",
+        "Cyclonic",
+        "Lightning",
+        "Prismatic",
+        "Electrocuting",
+        "Power"
+      ]
+    },
+    {
+      "name": "Orb of Chance",
+      "qty": 3,
+      "runes": [
+        "Celestial",
+        "Opulent",
+        "Moon",
+        "Ward",
+        "Earth",
+        "Protective",
+        "Prismatic",
+        "Rebirth",
+        "Fire"
+      ]
+    },
+    {
+      "name": "Very Rare Unique item",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Wisdom",
+        "Moon",
+        "Power",
+        "Earth",
+        "Protective",
+        "Prismatic",
+        "Rebirth",
+        "Fire"
+      ]
+    },
+    {
+      "name": "Perfect Flux",
+      "qty": 1,
+      "runes": [
+        "Wisdom",
+        "Opulent",
+        "Oath",
+        "Life",
+        "Power",
+        "Time",
+        "Celestial",
+        "Lightning"
+      ]
+    },
+    {
+      "name": "Perfect Regal Orb",
+      "qty": 3,
+      "runes": [
+        "Tempest",
+        "Toxic",
+        "Soul",
+        "Moon",
+        "Adaptive",
+        "Rebirth",
+        "Opulent",
+        "Power"
+      ]
+    },
+    {
+      "name": "Perfect Orb of Transmutation",
+      "qty": 3,
+      "runes": [
+        "Adaptive",
+        "Death",
+        "Opulent",
+        "Tempest",
+        "Time",
+        "Life",
+        "Moon",
+        "Cold"
+      ]
+    },
+    {
+      "name": "Perfect Orb of Augmentation",
+      "qty": 3,
+      "runes": [
+        "Adaptive",
+        "Time",
+        "Opulent",
+        "Fire",
+        "Time",
+        "Vision",
+        "Bloodletting",
+        "Rebirth"
+      ]
+    },
+    {
+      "name": "Serle's Triumph",
+      "qty": 1,
+      "runes": [
+        "Wisdom",
+        "Momentum",
+        "Protective",
+        "Moon",
+        "Power",
+        "Oath",
+        "Sky",
+        "Tidal"
+      ]
+    },
+    {
+      "name": "Uhtred's Sidereus",
+      "qty": 1,
+      "runes": [
+        "Time",
+        "Bond",
+        "Moon",
+        "Cyclonic",
+        "Power",
+        "Volcanic",
+        "Opulent",
+        "Cold"
+      ]
+    },
+    {
+      "name": "Medved's Tending",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Bond",
+        "Protective",
+        "Prismatic",
+        "Power",
+        "Life",
+        "Opulent",
+        "Adaptive"
+      ]
+    },
+    {
+      "name": "Kolr's Hunt",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Bond",
+        "Sky",
+        "Tempest",
+        "Power",
+        "Rage",
+        "Opulent",
+        "Moon"
+      ]
+    },
+    {
+      "name": "Thrud's Might",
+      "qty": 1,
+      "runes": [
+        "Tempest",
+        "Bond",
+        "Earth",
+        "Death",
+        "Power",
+        "Ward",
+        "Opulent",
+        "Rebirth"
+      ]
+    },
+    {
+      "name": "Katla's Gloom",
+      "qty": 1,
+      "runes": [
+        "Toxic",
+        "Bond",
+        "Death",
+        "Rebirth",
+        "Power",
+        "Vision",
+        "Opulent",
+        "Celestial"
+      ]
+    },
+    {
+      "name": "Vorana's Carnage",
+      "qty": 1,
+      "runes": [
+        "Rage",
+        "Bond",
+        "Cold",
+        "Fire",
+        "Power",
+        "Bloodletting",
+        "Opulent",
+        "Stone"
+      ]
+    },
+    {
+      "name": "The Runefather's Alloy",
+      "qty": 1,
+      "runes": [
+        "Ward",
+        "Rebirth",
+        "Time",
+        "Cold",
+        "Power",
+        "Prismatic",
+        "Moon",
+        "Wisdom"
+      ]
+    },
+    {
+      "name": "The Runebinder's Alloy",
+      "qty": 1,
+      "runes": [
+        "Ward",
+        "Rebirth",
+        "Soul",
+        "Cyclonic",
+        "Power",
+        "Lightning",
+        "Bloodletting",
+        "Wisdom"
+      ]
+    },
+    {
+      "name": "Cadigan's Epiphany",
+      "qty": 1,
+      "runes": [
+        "Wisdom",
+        "Sky",
+        "Oath",
+        "Protective",
+        "Power",
+        "Soul",
+        "Bloodletting"
+      ]
+    },
+    {
+      "name": "Betrayal of Aldur",
+      "qty": 1,
+      "runes": [
+        "Soul",
+        "Toxic",
+        "Bond",
+        "Death",
+        "Power",
+        "Wisdom",
+        "Volcanic"
+      ]
+    },
+    {
+      "name": "Astrid's Creativity",
+      "qty": 1,
+      "runes": [
+        "Wisdom",
+        "Arcane",
+        "Time",
+        "Adaptive",
+        "Power",
+        "Volcanic",
+        "Death"
+      ]
+    },
+    {
+      "name": "Ire of Aldur",
+      "qty": 1,
+      "runes": [
+        "Soul",
+        "Lightning",
+        "Electrocuting",
+        "Sky",
+        "Power",
+        "Wisdom",
+        "Celestial"
+      ]
+    },
+    {
+      "name": "Passion of Aldur",
+      "qty": 1,
+      "runes": [
+        "Soul",
+        "Fire",
+        "Rage",
+        "Life",
+        "Power",
+        "Wisdom",
+        "Earth"
+      ]
+    },
+    {
+      "name": "Breath of Aldur",
+      "qty": 1,
+      "runes": [
+        "Soul",
+        "Cold",
+        "Cyclonic",
+        "Tidal",
+        "Power",
+        "Wisdom",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Transcendent Alloy",
+      "qty": 1,
+      "runes": [
+        "Sky",
+        "Rebirth",
+        "Momentum",
+        "Rage",
+        "Power",
+        "Electrocuting",
+        "Death"
+      ]
+    },
+    {
+      "name": "Celestial Alloy",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Rebirth",
+        "Celestial",
+        "Adaptive",
+        "Power",
+        "Soul",
+        "Cyclonic"
+      ]
+    },
+    {
+      "name": "Orb of Annulment",
+      "qty": 2,
+      "runes": [
+        "Cyclonic",
+        "Arcane",
+        "Vision",
+        "Rebirth",
+        "Cyclonic",
+        "Lightning",
+        "Power"
+      ]
+    },
+    {
+      "name": "Aldur's Saga",
+      "qty": 1,
+      "runes": [
+        "Wisdom",
+        "Vision",
+        "Life",
+        "Ward",
+        "Power",
+        "Arcane",
+        "Time"
+      ]
+    },
+    {
+      "name": "Chaos Orb",
+      "qty": 10,
+      "runes": [
+        "Wisdom",
+        "Vision",
+        "Rebirth",
+        "Rage",
+        "Power",
+        "Arcane",
+        "Adaptive"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Earth",
+        "Ward",
+        "Stone",
+        "Arcane",
+        "Oath"
+      ]
+    },
+    {
+      "name": "Orb of Annulment",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Momentum",
+        "Rebirth",
+        "Time",
+        "Moon",
+        "Vision"
+      ]
+    },
+    {
+      "name": "Orb of Chance",
+      "qty": 2,
+      "runes": [
+        "Celestial",
+        "Soul",
+        "Bloodletting",
+        "Rage",
+        "Sky",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Sovereign Alloy",
+      "qty": 1,
+      "runes": [
+        "Adaptive",
+        "Rebirth",
+        "Moon",
+        "Toxic",
+        "Power",
+        "Oath"
+      ]
+    },
+    {
+      "name": "Perfect Chaos Orb",
+      "qty": 1,
+      "runes": [
+        "Adaptive",
+        "Celestial",
+        "Oath",
+        "Power",
+        "Opulent",
+        "Celestial"
+      ]
+    },
+    {
+      "name": "Divine Orb",
+      "qty": 3,
+      "runes": [
+        "Death",
+        "Soul",
+        "Power",
+        "Life",
+        "Vision",
+        "Celestial"
+      ]
+    },
+    {
+      "name": "Uncut Skill Gem (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Fire",
+        "Death",
+        "Wisdom",
+        "Protective",
+        "Soul"
+      ]
+    },
+    {
+      "name": "Uncut Spirit Gem (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Arcane",
+        "Soul",
+        "Wisdom",
+        "Prismatic",
+        "Oath"
+      ]
+    },
+    {
+      "name": "Void Flux",
+      "qty": 1,
+      "runes": [
+        "Toxic",
+        "Time",
+        "Adaptive",
+        "Soul",
+        "Power",
+        "Death"
+      ]
+    },
+    {
+      "name": "Perfect Exalted Orb",
+      "qty": 1,
+      "runes": [
+        "Adaptive",
+        "Life",
+        "Earth",
+        "Power",
+        "Opulent",
+        "Oath"
+      ]
+    },
+    {
+      "name": "Farrul's Rune of the Chase",
+      "qty": 1,
+      "runes": [
+        "Time",
+        "Bloodletting",
+        "Cyclonic",
+        "Wisdom",
+        "Death",
+        "Oath"
+      ]
+    },
+    {
+      "name": "Hedgewitch Assandra's Rune of Wisdom",
+      "qty": 1,
+      "runes": [
+        "Time",
+        "Ward",
+        "Arcane",
+        "Wisdom",
+        "Sky",
+        "Oath"
+      ]
+    },
+    {
+      "name": "Countess Seske's Rune of Archery",
+      "qty": 1,
+      "runes": [
+        "Time",
+        "Tempest",
+        "Sky",
+        "Wisdom",
+        "Ward",
+        "Oath"
+      ]
+    },
+    {
+      "name": "Crackling Flux",
+      "qty": 1,
+      "runes": [
+        "Lightning",
+        "Celestial",
+        "Prismatic",
+        "Electrocuting",
+        "Oath",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Blazing Flux",
+      "qty": 1,
+      "runes": [
+        "Fire",
+        "Earth",
+        "Prismatic",
+        "Soul",
+        "Rage",
+        "Rebirth"
+      ]
+    },
+    {
+      "name": "Chilling Flux",
+      "qty": 1,
+      "runes": [
+        "Cold",
+        "Cyclonic",
+        "Prismatic",
+        "Death",
+        "Tidal",
+        "Moon"
+      ]
+    },
+    {
+      "name": "Rain of Blades (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Tempest",
+        "Sky",
+        "Ward",
+        "Arcane",
+        "Stone",
+        "Rage"
+      ]
+    },
+    {
+      "name": "Wardbound Minions (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Rebirth",
+        "Sky",
+        "Toxic",
+        "Protective",
+        "Oath",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Voltaic Barrier (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Protective",
+        "Sky",
+        "Earth",
+        "Stone",
+        "Death",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Hollow Shell (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Sky",
+        "Bloodletting",
+        "Prismatic",
+        "Life",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Explosive Transmutation (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Sky",
+        "Fire",
+        "Volcanic",
+        "Bond",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Animus Splinters (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Bloodletting",
+        "Sky",
+        "Adaptive",
+        "Rage",
+        "Soul",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Olroth's Saga",
+      "qty": 1,
+      "runes": [
+        "Tempest",
+        "Vision",
+        "Time",
+        "Celestial",
+        "Wisdom",
+        "Power"
+      ]
+    },
+    {
+      "name": "Vorana's Saga",
+      "qty": 1,
+      "runes": [
+        "Moon",
+        "Vision",
+        "Bond",
+        "Time",
+        "Wisdom",
+        "Toxic"
+      ]
+    },
+    {
+      "name": "Uhtred's Saga",
+      "qty": 1,
+      "runes": [
+        "Ward",
+        "Vision",
+        "Stone",
+        "Arcane",
+        "Wisdom",
+        "Time"
+      ]
+    },
+    {
+      "name": "Medved's Saga",
+      "qty": 1,
+      "runes": [
+        "Rage",
+        "Vision",
+        "Bloodletting",
+        "Moon",
+        "Time",
+        "Wisdom"
+      ]
+    },
+    {
+      "name": "Greater Regal Orb",
+      "qty": 3,
+      "runes": [
+        "Oath",
+        "Cyclonic",
+        "Momentum",
+        "Moon",
+        "Opulent",
+        "Bloodletting"
+      ]
+    },
+    {
+      "name": "Greater Chaos Orb",
+      "qty": 3,
+      "runes": [
+        "Oath",
+        "Ward",
+        "Rage",
+        "Volcanic",
+        "Opulent",
+        "Time"
+      ]
+    },
+    {
+      "name": "Greater Exalted Orb (Level 20)",
+      "qty": 3,
+      "runes": [
+        "Oath",
+        "Arcane",
+        "Bond",
+        "Electrocuting",
+        "Opulent",
+        "Prismatic"
+      ]
+    },
+    {
+      "name": "Skyfall (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Tempest",
+        "Celestial",
+        "Protective",
+        "Ward",
+        "Wisdom",
+        "Oath"
+      ]
+    },
+    {
+      "name": "Triskelion Cascade (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Celestial",
+        "Stone",
+        "Ward",
+        "Wisdom",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Runic Reprieve (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Bloodletting",
+        "Prismatic",
+        "Rebirth",
+        "Ward",
+        "Wisdom",
+        "Soul"
+      ]
+    },
+    {
+      "name": "Leylines (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Celestial",
+        "Rebirth",
+        "Ward",
+        "Wisdom",
+        "Life"
+      ]
+    },
+    {
+      "name": "Animus Exchange (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Prismatic",
+        "Electrocuting",
+        "Ward",
+        "Wisdom",
+        "Oath"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 19)",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Earth",
+        "Ward",
+        "Bloodletting",
+        "Arcane"
+      ]
+    },
+    {
+      "name": "Divine Orb",
+      "qty": 2,
+      "runes": [
+        "Death",
+        "Soul",
+        "Power",
+        "Life",
+        "Vision"
+      ]
+    },
+    {
+      "name": "Thane Girt's Rune of Wildness",
+      "qty": 1,
+      "runes": [
+        "Rage",
+        "Bond",
+        "Rage",
+        "Time",
+        "Volcanic"
+      ]
+    },
+    {
+      "name": "Courtesan Mannan's Rune of Cruelty",
+      "qty": 1,
+      "runes": [
+        "Bloodletting",
+        "Cold",
+        "Toxic",
+        "Time",
+        "Volcanic"
+      ]
+    },
+    {
+      "name": "Saqawal's Rune of Memory",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Sky",
+        "Soul",
+        "Time",
+        "Moon"
+      ]
+    },
+    {
+      "name": "Thane Grannell's Rune of Mastery",
+      "qty": 1,
+      "runes": [
+        "Electrocuting",
+        "Bond",
+        "Tidal",
+        "Time",
+        "Prismatic"
+      ]
+    },
+    {
+      "name": "Perfect Orb of Transmutation",
+      "qty": 1,
+      "runes": [
+        "Adaptive",
+        "Death",
+        "Sky",
+        "Oath",
+        "Celestial"
+      ]
+    },
+    {
+      "name": "Perfect Orb of Augmentation",
+      "qty": 1,
+      "runes": [
+        "Adaptive",
+        "Time",
+        "Sky",
+        "Tidal",
+        "Rebirth"
+      ]
+    },
+    {
+      "name": "Farrul's Rune of Grace",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Bloodletting",
+        "Adaptive",
+        "Time",
+        "Life"
+      ]
+    },
+    {
+      "name": "Fenumus' Rune of Agony",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Toxic",
+        "Adaptive",
+        "Time",
+        "Vision"
+      ]
+    },
+    {
+      "name": "Saqawal's Rune of the Sky",
+      "qty": 1,
+      "runes": [
+        "Rebirth",
+        "Sky",
+        "Bloodletting",
+        "Time",
+        "Volcanic"
+      ]
+    },
+    {
+      "name": "The Greatwolf's Rune of Willpower",
+      "qty": 1,
+      "runes": [
+        "Tidal",
+        "Rage",
+        "Toxic",
+        "Time",
+        "Momentum"
+      ]
+    },
+    {
+      "name": "The Greatwolf's Rune of Claws",
+      "qty": 1,
+      "runes": [
+        "Bloodletting",
+        "Rage",
+        "Momentum",
+        "Time",
+        "Toxic"
+      ]
+    },
+    {
+      "name": "Thane Leld's Rune of Spring",
+      "qty": 1,
+      "runes": [
+        "Lightning",
+        "Bond",
+        "Volcanic",
+        "Time",
+        "Electrocuting"
+      ]
+    },
+    {
+      "name": "Lady Hestra's Rune of Winter",
+      "qty": 1,
+      "runes": [
+        "Tidal",
+        "Cold",
+        "Cyclonic",
+        "Time",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Thane Myrk's Rune of Summer",
+      "qty": 1,
+      "runes": [
+        "Fire",
+        "Bond",
+        "Rage",
+        "Time",
+        "Death"
+      ]
+    },
+    {
+      "name": "Fenumus' Rune of Draining",
+      "qty": 1,
+      "runes": [
+        "Death",
+        "Toxic",
+        "Cold",
+        "Time",
+        "Arcane"
+      ]
+    },
+    {
+      "name": "Fenumus' Rune of Spinning",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Toxic",
+        "Tempest",
+        "Time",
+        "Protective"
+      ]
+    },
+    {
+      "name": "Craiceann's Rune of Recovery",
+      "qty": 1,
+      "runes": [
+        "Death",
+        "Tidal",
+        "Soul",
+        "Time",
+        "Rage"
+      ]
+    },
+    {
+      "name": "Farrul's Rune of the Hunt",
+      "qty": 1,
+      "runes": [
+        "Vision",
+        "Bloodletting",
+        "Bond",
+        "Time",
+        "Rage"
+      ]
+    },
+    {
+      "name": "Saqawal's Rune of Erosion",
+      "qty": 1,
+      "runes": [
+        "Rebirth",
+        "Sky",
+        "Vision",
+        "Time",
+        "Toxic"
+      ]
+    },
+    {
+      "name": "Craiceann's Rune of Warding",
+      "qty": 1,
+      "runes": [
+        "Life",
+        "Tidal",
+        "Cold",
+        "Time",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Chaos Orb",
+      "qty": 3,
+      "runes": [
+        "Adaptive",
+        "Oath",
+        "Death",
+        "Rebirth",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Mystic Alloy",
+      "qty": 1,
+      "runes": [
+        "Adaptive",
+        "Rebirth",
+        "Time",
+        "Arcane",
+        "Electrocuting"
+      ]
+    },
+    {
+      "name": "Masterwork Rune",
+      "qty": 1,
+      "runes": [
+        "Masterwork",
+        "Prismatic",
+        "Wisdom",
+        "Sky",
+        "Arcane",
+        "Rebirth"
+      ]
+    },
+    {
+      "name": "Prismatic Alloy",
+      "qty": 1,
+      "runes": [
+        "Prismatic",
+        "Rebirth",
+        "Adaptive",
+        "Opulent",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Perfect Jeweller's Orb",
+      "qty": 1,
+      "runes": [
+        "Prismatic",
+        "Adaptive",
+        "Death",
+        "Life",
+        "Volcanic"
+      ]
+    },
+    {
+      "name": "Rare Unique Item",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Wisdom",
+        "Protective",
+        "Rage",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Orb of Chance",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Time",
+        "Rage",
+        "Bloodletting",
+        "Rebirth"
+      ]
+    },
+    {
+      "name": "Verisium Manifestations (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Rebirth",
+        "Lightning",
+        "Ward",
+        "Cold",
+        "Soul"
+      ]
+    },
+    {
+      "name": "Powered by Verisium (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Earth",
+        "Ward",
+        "Vision",
+        "Soul"
+      ]
+    },
+    {
+      "name": "Remnants of Kalguur (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Sky",
+        "Tempest",
+        "Ward",
+        "Lightning",
+        "Soul"
+      ]
+    },
+    {
+      "name": "Grim Pillars (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Earth",
+        "Ward",
+        "Momentum",
+        "Soul"
+      ]
+    },
+    {
+      "name": "Bitter Dead (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Rebirth",
+        "Prismatic",
+        "Ward",
+        "Toxic",
+        "Soul"
+      ]
+    },
+    {
+      "name": "Conductive Runes (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Lightning",
+        "Vision",
+        "Vision",
+        "Life"
+      ]
+    },
+    {
+      "name": "Repulsion (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Earth",
+        "Protective",
+        "Lightning",
+        "Life"
+      ]
+    },
+    {
+      "name": "Frostflame Nova (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Lightning",
+        "Fire",
+        "Momentum",
+        "Life"
+      ]
+    },
+    {
+      "name": "Fragments Of The Past (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Tempest",
+        "Lightning",
+        "Toxic",
+        "Life"
+      ]
+    },
+    {
+      "name": "Eternal March (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Prismatic",
+        "Protective",
+        "Rebirth",
+        "Life"
+      ]
+    },
+    {
+      "name": "Detonate Living (Level 20)",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Volcanic",
+        "Celestial",
+        "Fire",
+        "Life"
+      ]
+    },
+    {
+      "name": "Greater Orb of Transmutation",
+      "qty": 3,
+      "runes": [
+        "Volcanic",
+        "Fire",
+        "Cold",
+        "Adaptive",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Greater Orb of Augmentation",
+      "qty": 3,
+      "runes": [
+        "Rebirth",
+        "Arcane",
+        "Electrocuting",
+        "Adaptive",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Warding Rune of Hollowing",
+      "qty": 1,
+      "runes": [
+        "Ward",
+        "Lightning",
+        "Soul",
+        "Stone",
+        "Arcane"
+      ]
+    },
+    {
+      "name": "Warding Rune of Bodyguards",
+      "qty": 1,
+      "runes": [
+        "Ward",
+        "Protective",
+        "Oath",
+        "Stone",
+        "Prismatic"
+      ]
+    },
+    {
+      "name": "Warding Rune of Equinox",
+      "qty": 1,
+      "runes": [
+        "Ward",
+        "Tempest",
+        "Protective",
+        "Stone",
+        "Bloodletting"
+      ]
+    },
+    {
+      "name": "Warding Rune of Obsession",
+      "qty": 1,
+      "runes": [
+        "Ward",
+        "Life",
+        "Rage",
+        "Stone",
+        "Fire"
+      ]
+    },
+    {
+      "name": "Warding Rune of Armature",
+      "qty": 1,
+      "runes": [
+        "Ward",
+        "Volcanic",
+        "Bond",
+        "Stone",
+        "Vision"
+      ]
+    },
+    {
+      "name": "Random Currency",
+      "qty": 5,
+      "runes": [
+        "Adaptive",
+        "Opulent",
+        "Death",
+        "Tempest",
+        "Tidal"
+      ]
+    },
+    {
+      "name": "Uncut Skill Gem (Level 19)",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Fire",
+        "Electrocuting",
+        "Cold",
+        "Prismatic"
+      ]
+    },
+    {
+      "name": "Uncut Spirit Gem (Level 19)",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Arcane",
+        "Prismatic",
+        "Life",
+        "Tidal"
+      ]
+    },
+    {
+      "name": "Divine Orb",
+      "qty": 1,
+      "runes": [
+        "Death",
+        "Soul",
+        "Power",
+        "Life"
+      ]
+    },
+    {
+      "name": "Greater Chaos Orb",
+      "qty": 1,
+      "runes": [
+        "Oath",
+        "Electrocuting",
+        "Rage",
+        "Volcanic"
+      ]
+    },
+    {
+      "name": "Greater Exalted Orb",
+      "qty": 1,
+      "runes": [
+        "Oath",
+        "Arcane",
+        "Bond",
+        "Prismatic"
+      ]
+    },
+    {
+      "name": "Greater Regal Orb",
+      "qty": 1,
+      "runes": [
+        "Oath",
+        "Cyclonic",
+        "Life",
+        "Moon"
+      ]
+    },
+    {
+      "name": "Unique Ring",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Sky",
+        "Cold",
+        "Wisdom"
+      ]
+    },
+    {
+      "name": "Unique Belt",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Bond",
+        "Ward",
+        "Wisdom"
+      ]
+    },
+    {
+      "name": "Unique Amulet",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Cold",
+        "Fire",
+        "Wisdom"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Witchcraft",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Bloodletting",
+        "Celestial",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Decay",
+      "qty": 1,
+      "runes": [
+        "Toxic",
+        "Adaptive",
+        "Arcane",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Discovery",
+      "qty": 1,
+      "runes": [
+        "Toxic",
+        "Celestial",
+        "Sky",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Control",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Adaptive",
+        "Moon",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Prowess",
+      "qty": 1,
+      "runes": [
+        "Sky",
+        "Momentum",
+        "Arcane",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Shattering",
+      "qty": 1,
+      "runes": [
+        "Toxic",
+        "Tidal",
+        "Lightning",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Ancient Rune of the Titan",
+      "qty": 1,
+      "runes": [
+        "Toxic",
+        "Bloodletting",
+        "Rage",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Rune of Confrontation",
+      "qty": 1,
+      "runes": [
+        "Sky",
+        "Tidal",
+        "Electrocuting",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Rune of Vital Flame",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Lightning",
+        "Earth",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Mechanism",
+      "qty": 1,
+      "runes": [
+        "Toxic",
+        "Lightning",
+        "Fire",
+        "Arcane"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Blades",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Cyclonic",
+        "Stone",
+        "Rage"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Extraction",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Bloodletting",
+        "Ward",
+        "Earth"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Dueling",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Earth",
+        "Stone",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Retaliation",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Sky",
+        "Momentum",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Detonation",
+      "qty": 1,
+      "runes": [
+        "Toxic",
+        "Adaptive",
+        "Tempest",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Animosity",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Momentum",
+        "Rage",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Ancient Rune of the Horde",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Bloodletting",
+        "Momentum",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Ancient Rune of Splinters",
+      "qty": 1,
+      "runes": [
+        "Moon",
+        "Tempest",
+        "Lightning",
+        "Opulent"
+      ]
+    },
+    {
+      "name": "Rune of Reach",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Momentum",
+        "Lightning",
+        "Vision"
+      ]
+    },
+    {
+      "name": "Rune of Consistency",
+      "qty": 1,
+      "runes": [
+        "Sky",
+        "Cyclonic",
+        "Momentum",
+        "Vision"
+      ]
+    },
+    {
+      "name": "Rune of the Blossom",
+      "qty": 1,
+      "runes": [
+        "Moon",
+        "Cyclonic",
+        "Lightning",
+        "Protective"
+      ]
+    },
+    {
+      "name": "Rune of the Prism",
+      "qty": 1,
+      "runes": [
+        "Sky",
+        "Electrocuting",
+        "Fire",
+        "Protective"
+      ]
+    },
+    {
+      "name": "Rune of Foundations",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Cyclonic",
+        "Fire",
+        "Protective"
+      ]
+    },
+    {
+      "name": "Rune of Accumulation",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Cyclonic",
+        "Fire",
+        "Moon"
+      ]
+    },
+    {
+      "name": "Rune of Renown",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Electrocuting",
+        "Fire",
+        "Life"
+      ]
+    },
+    {
+      "name": "Rune of Culmination",
+      "qty": 1,
+      "runes": [
+        "Moon",
+        "Prismatic",
+        "Cold",
+        "Life"
+      ]
+    },
+    {
+      "name": "Rune of Liberation",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Cyclonic",
+        "Cold",
+        "Life"
+      ]
+    },
+    {
+      "name": "Rune of the Hunt",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Electrocuting",
+        "Cold",
+        "Volcanic"
+      ]
+    },
+    {
+      "name": "Rune of Vitality",
+      "qty": 1,
+      "runes": [
+        "Moon",
+        "Electrocuting",
+        "Cold",
+        "Adaptive"
+      ]
+    },
+    {
+      "name": "Unique Jewellery",
+      "qty": 1,
+      "runes": [
+        "Toxic",
+        "Moon",
+        "Wisdom",
+        "Cyclonic"
+      ]
+    },
+    {
+      "name": "Swift Alloy",
+      "qty": 1,
+      "runes": [
+        "Adaptive",
+        "Rebirth",
+        "Soul",
+        "Fire"
+      ]
+    },
+    {
+      "name": "Greater Jeweller's Orb",
+      "qty": 1,
+      "runes": [
+        "Prismatic",
+        "Oath",
+        "Adaptive",
+        "Cyclonic"
+      ]
+    },
+    {
+      "name": "Cyclonic Alloy",
+      "qty": 1,
+      "runes": [
+        "Rage",
+        "Rebirth",
+        "Tidal",
+        "Cyclonic"
+      ]
+    },
+    {
+      "name": "Chaos Orb",
+      "qty": 2,
+      "runes": [
+        "Adaptive",
+        "Oath",
+        "Fire",
+        "Rebirth"
+      ]
+    },
+    {
+      "name": "Orb of Alchemy",
+      "qty": 3,
+      "runes": [
+        "Adaptive",
+        "Moon",
+        "Tidal",
+        "Electrocuting"
+      ]
+    },
+    {
+      "name": "Warding Rune of Symbiosis",
+      "qty": 1,
+      "runes": [
+        "Tempest",
+        "Ward",
+        "Life",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Warding Rune of Salvaging",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Ward",
+        "Moon",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Warding Rune of Annihilation",
+      "qty": 1,
+      "runes": [
+        "Vision",
+        "Ward",
+        "Electrocuting",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Warding Rune of Heart",
+      "qty": 1,
+      "runes": [
+        "Electrocuting",
+        "Ward",
+        "Vision",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Warding Rune of Glancing",
+      "qty": 1,
+      "runes": [
+        "Tidal",
+        "Ward",
+        "Protective",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Warding Rune of Stability",
+      "qty": 1,
+      "runes": [
+        "Cold",
+        "Ward",
+        "Arcane",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Gemcutter's Prism",
+      "qty": 3,
+      "runes": [
+        "Prismatic",
+        "Soul",
+        "Vision",
+        "Volcanic"
+      ]
+    },
+    {
+      "name": "Glassblower's Bauble",
+      "qty": 3,
+      "runes": [
+        "Prismatic",
+        "Toxic",
+        "Tidal",
+        "Volcanic"
+      ]
+    },
+    {
+      "name": "Exalted Orb",
+      "qty": 3,
+      "runes": [
+        "Adaptive",
+        "Moon",
+        "Soul",
+        "Cyclonic"
+      ]
+    },
+    {
+      "name": "Unique Sword",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Rage",
+        "Wisdom",
+        "Bloodletting"
+      ]
+    },
+    {
+      "name": "Unique Wand",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Arcane",
+        "Wisdom",
+        "Momentum"
+      ]
+    },
+    {
+      "name": "Unique Two Hand Mace",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Rage",
+        "Wisdom",
+        "Tidal"
+      ]
+    },
+    {
+      "name": "Unique Talisman",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Rage",
+        "Wisdom",
+        "Bloodletting"
+      ]
+    },
+    {
+      "name": "Unique Staff",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Arcane",
+        "Wisdom",
+        "Momentum"
+      ]
+    },
+    {
+      "name": "Unique Spear",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Rage",
+        "Wisdom",
+        "Momentum"
+      ]
+    },
+    {
+      "name": "Unique Shield",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Protective",
+        "Wisdom",
+        "Prismatic"
+      ]
+    },
+    {
+      "name": "Unique Sceptre",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Protective",
+        "Wisdom",
+        "Arcane"
+      ]
+    },
+    {
+      "name": "Unique Quiver",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Protective",
+        "Wisdom",
+        "Rage"
+      ]
+    },
+    {
+      "name": "Unique Quarterstaff",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Rage",
+        "Wisdom",
+        "Adaptive"
+      ]
+    },
+    {
+      "name": "Unique One Hand Mace",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Rage",
+        "Wisdom",
+        "Arcane"
+      ]
+    },
+    {
+      "name": "Unique Focus",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Protective",
+        "Wisdom",
+        "Arcane"
+      ]
+    },
+    {
+      "name": "Unique Crossbow",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Electrocuting",
+        "Wisdom",
+        "Momentum"
+      ]
+    },
+    {
+      "name": "Unique Bow",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Vision",
+        "Wisdom",
+        "Momentum"
+      ]
+    },
+    {
+      "name": "Healing Runes",
+      "qty": 1,
+      "runes": [
+        "Electrocuting",
+        "Prismatic",
+        "Protective",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Skyfall",
+      "qty": 1,
+      "runes": [
+        "Tempest",
+        "Celestial",
+        "Protective",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Triskelion Cascade",
+      "qty": 1,
+      "runes": [
+        "Cold",
+        "Celestial",
+        "Stone",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Runic Reprieve",
+      "qty": 1,
+      "runes": [
+        "Bloodletting",
+        "Prismatic",
+        "Rebirth",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Leylines",
+      "qty": 1,
+      "runes": [
+        "Lightning",
+        "Celestial",
+        "Rebirth",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Animus Exchange",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Prismatic",
+        "Electrocuting",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 18)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 17)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 16)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 15)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 14)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 13)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 12)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 11)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 10)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 9)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 8)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 7)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 6)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Thaumaturgic Flux (Level 5)",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Ward",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Orb of Alchemy",
+      "qty": 1,
+      "runes": [
+        "Adaptive",
+        "Rebirth",
+        "Prismatic"
+      ]
+    },
+    {
+      "name": "Warding Rune of Nourishment",
+      "qty": 1,
+      "runes": [
+        "Rebirth",
+        "Stone",
+        "Electrocuting"
+      ]
+    },
+    {
+      "name": "Warding Rune of Courage",
+      "qty": 1,
+      "runes": [
+        "Cold",
+        "Ward",
+        "Electrocuting"
+      ]
+    },
+    {
+      "name": "Warding Rune of Desperation",
+      "qty": 1,
+      "runes": [
+        "Bloodletting",
+        "Stone",
+        "Electrocuting"
+      ]
+    },
+    {
+      "name": "Warding Rune of Disintegration",
+      "qty": 1,
+      "runes": [
+        "Cold",
+        "Stone",
+        "Electrocuting"
+      ]
+    },
+    {
+      "name": "Warding Rune of Protection",
+      "qty": 1,
+      "runes": [
+        "Vision",
+        "Protective",
+        "Electrocuting"
+      ]
+    },
+    {
+      "name": "Warding Rune of Reinforcement",
+      "qty": 1,
+      "runes": [
+        "Lightning",
+        "Ward",
+        "Electrocuting"
+      ]
+    },
+    {
+      "name": "Verisium Pile",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Sky",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Gemcutter's Prism",
+      "qty": 2,
+      "runes": [
+        "Prismatic",
+        "Celestial",
+        "Bond"
+      ]
+    },
+    {
+      "name": "Rain of Blades",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Sky",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Runic Infusion",
+      "qty": 1,
+      "runes": [
+        "Electrocuting",
+        "Sky",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Runic Extraction",
+      "qty": 1,
+      "runes": [
+        "Rebirth",
+        "Sky",
+        "Cyclonic"
+      ]
+    },
+    {
+      "name": "Fist Of Kalguur",
+      "qty": 1,
+      "runes": [
+        "Bloodletting",
+        "Sky",
+        "Rage"
+      ]
+    },
+    {
+      "name": "Wardbound Minions",
+      "qty": 1,
+      "runes": [
+        "Tempest",
+        "Sky",
+        "Cyclonic"
+      ]
+    },
+    {
+      "name": "Voltaic Barrier",
+      "qty": 1,
+      "runes": [
+        "Ward",
+        "Sky",
+        "Lightning"
+      ]
+    },
+    {
+      "name": "Hollow Shell",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Sky",
+        "Earth"
+      ]
+    },
+    {
+      "name": "Explosive Transmutation",
+      "qty": 1,
+      "runes": [
+        "Cold",
+        "Sky",
+        "Fire"
+      ]
+    },
+    {
+      "name": "Animus Splinters",
+      "qty": 1,
+      "runes": [
+        "Cold",
+        "Sky",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Scouring Flame",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Fire",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Runeforged Blades",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Electrocuting",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Verisium Manifestations",
+      "qty": 1,
+      "runes": [
+        "Rebirth",
+        "Rage",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Powered by Verisium",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Earth",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Remnants of Kalguur",
+      "qty": 1,
+      "runes": [
+        "Sky",
+        "Tidal",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Grim Pillars",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Cold",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Bitter Dead",
+      "qty": 1,
+      "runes": [
+        "Rebirth",
+        "Cold",
+        "Ward"
+      ]
+    },
+    {
+      "name": "Concussive Runes",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Prismatic",
+        "Moon"
+      ]
+    },
+    {
+      "name": "Conductive Runes",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Lightning",
+        "Vision"
+      ]
+    },
+    {
+      "name": "Repulsion",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Earth",
+        "Protective"
+      ]
+    },
+    {
+      "name": "Frostflame Nova",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Cold",
+        "Fire"
+      ]
+    },
+    {
+      "name": "Fragments Of The Past",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Tidal",
+        "Lightning"
+      ]
+    },
+    {
+      "name": "Eternal March",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Cold",
+        "Protective"
+      ]
+    },
+    {
+      "name": "Detonate Living",
+      "qty": 1,
+      "runes": [
+        "Cyclonic",
+        "Cold",
+        "Celestial"
+      ]
+    },
+    {
+      "name": "Expansive Alloy",
+      "qty": 1,
+      "runes": [
+        "Volcanic",
+        "Rebirth",
+        "Tidal"
+      ]
+    },
+    {
+      "name": "Greater Orb of Transmutation",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Life",
+        "Cold"
+      ]
+    },
+    {
+      "name": "Glassblower's Bauble",
+      "qty": 2,
+      "runes": [
+        "Prismatic",
+        "Toxic",
+        "Tidal"
+      ]
+    },
+    {
+      "name": "Greater Orb of Augmentation",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Life",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Blacksmith's Whetstone",
+      "qty": 6,
+      "runes": [
+        "Rage",
+        "Adaptive",
+        "Bloodletting"
+      ]
+    },
+    {
+      "name": "Protective Alloy",
+      "qty": 1,
+      "runes": [
+        "Sky",
+        "Rebirth",
+        "Bloodletting"
+      ]
+    },
+    {
+      "name": "Arcanist's Etcher",
+      "qty": 6,
+      "runes": [
+        "Tidal",
+        "Adaptive",
+        "Volcanic"
+      ]
+    },
+    {
+      "name": "Armourer's Scrap",
+      "qty": 6,
+      "runes": [
+        "Moon",
+        "Adaptive",
+        "Cold"
+      ]
+    },
+    {
+      "name": "Lesser Jeweller's Orb",
+      "qty": 1,
+      "runes": [
+        "Prismatic",
+        "Arcane",
+        "Cyclonic"
+      ]
+    },
+    {
+      "name": "Adaptive Alloy",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Rebirth",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Runic Alloy",
+      "qty": 2,
+      "runes": [
+        "Vision",
+        "Rebirth",
+        "Prismatic"
+      ]
+    },
+    {
+      "name": "Regal Orb",
+      "qty": 3,
+      "runes": [
+        "Earth",
+        "Arcane",
+        "Tidal"
+      ]
+    },
+    {
+      "name": "Chaos Orb",
+      "qty": 1,
+      "runes": [
+        "Adaptive",
+        "Tidal",
+        "Bloodletting"
+      ]
+    },
+    {
+      "name": "Exalted Orb",
+      "qty": 2,
+      "runes": [
+        "Adaptive",
+        "Arcane",
+        "Tidal"
+      ]
+    },
+    {
+      "name": "Artificer's Orb",
+      "qty": 3,
+      "runes": [
+        "Stone",
+        "Vision",
+        "Prismatic"
+      ]
+    },
+    {
+      "name": "Unique Helmet",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Tempest",
+        "Wisdom"
+      ]
+    },
+    {
+      "name": "Unique Gloves",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Lightning",
+        "Wisdom"
+      ]
+    },
+    {
+      "name": "Unique Boots",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Lightning",
+        "Wisdom"
+      ]
+    },
+    {
+      "name": "Unique Body Armour",
+      "qty": 1,
+      "runes": [
+        "Celestial",
+        "Prismatic",
+        "Wisdom"
+      ]
+    },
+    {
+      "name": "Greater Charging Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Charging",
+        "Protective",
+        "Ward",
+        "Fire"
+      ]
+    },
+    {
+      "name": "Greater Ward Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Ward",
+        "Protective",
+        "Ward",
+        "Lightning"
+      ]
+    },
+    {
+      "name": "Greater Stone Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Stone",
+        "Protective",
+        "Tidal",
+        "Celestial"
+      ]
+    },
+    {
+      "name": "Greater Robust Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Robust",
+        "Rage",
+        "Vision",
+        "Rage"
+      ]
+    },
+    {
+      "name": "Greater Inspiration Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Inspiration",
+        "Electrocuting",
+        "Protective",
+        "Rebirth"
+      ]
+    },
+    {
+      "name": "Greater Mind Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Mind",
+        "Volcanic",
+        "Fire",
+        "Rebirth"
+      ]
+    },
+    {
+      "name": "Greater Storm Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Storm",
+        "Tidal",
+        "Cyclonic",
+        "Vision"
+      ]
+    },
+    {
+      "name": "Greater Rebirth Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Rebirth",
+        "Vision",
+        "Protective",
+        "Rebirth"
+      ]
+    },
+    {
+      "name": "Greater Body Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Body",
+        "Protective",
+        "Volcanic",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Greater Resolve Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Resolve",
+        "Tidal",
+        "Vision",
+        "Earth"
+      ]
+    },
+    {
+      "name": "Greater Desert Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Desert",
+        "Rage",
+        "Cyclonic",
+        "Earth"
+      ]
+    },
+    {
+      "name": "Greater Iron Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Iron",
+        "Protective",
+        "Cyclonic",
+        "Celestial"
+      ]
+    },
+    {
+      "name": "Greater Adept Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Adept",
+        "Moon",
+        "Vision",
+        "Lightning"
+      ]
+    },
+    {
+      "name": "Greater Glacial Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Glacial",
+        "Moon",
+        "Cyclonic",
+        "Rage"
+      ]
+    },
+    {
+      "name": "Greater Vision Rune",
+      "qty": 1,
+      "runes": [
+        "Greater_Vision",
+        "Vision",
+        "Protective",
+        "Cold"
+      ]
+    },
+    {
+      "name": "Charging Rune",
+      "qty": 1,
+      "runes": [
+        "Charging",
+        "Sky",
+        "Tidal",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Blacksmith's Whetstone",
+      "qty": 4,
+      "runes": [
+        "Rage",
+        "Adaptive"
+      ]
+    },
+    {
+      "name": "Arcanist's Etcher",
+      "qty": 4,
+      "runes": [
+        "Tidal",
+        "Adaptive"
+      ]
+    },
+    {
+      "name": "Armourer's Scrap",
+      "qty": 4,
+      "runes": [
+        "Moon",
+        "Adaptive"
+      ]
+    },
+    {
+      "name": "Regal Orb",
+      "qty": 2,
+      "runes": [
+        "Cyclonic",
+        "Celestial"
+      ]
+    },
+    {
+      "name": "Gemcutter's Prism",
+      "qty": 1,
+      "runes": [
+        "Sky",
+        "Celestial"
+      ]
+    },
+    {
+      "name": "Glassblower's Bauble",
+      "qty": 1,
+      "runes": [
+        "Earth",
+        "Celestial"
+      ]
+    },
+    {
+      "name": "Uncut Spirit Gem",
+      "qty": 1,
+      "runes": [
+        "Prismatic",
+        "Celestial"
+      ]
+    },
+    {
+      "name": "Runic Alloy",
+      "qty": 1,
+      "runes": [
+        "Adaptive",
+        "Rebirth"
+      ]
+    },
+    {
+      "name": "Orb of Transmutation",
+      "qty": 2,
+      "runes": [
+        "Prismatic",
+        "Moon"
+      ]
+    },
+    {
+      "name": "Orb of Augmentation",
+      "qty": 2,
+      "runes": [
+        "Prismatic",
+        "Tidal"
+      ]
+    },
+    {
+      "name": "Artificer's Orb",
+      "qty": 2,
+      "runes": [
+        "Volcanic",
+        "Vision"
+      ]
+    },
+    {
+      "name": "Ward Rune",
+      "qty": 1,
+      "runes": [
+        "Ward",
+        "Volcanic",
+        "Fire"
+      ]
+    },
+    {
+      "name": "Stone Rune",
+      "qty": 1,
+      "runes": [
+        "Stone",
+        "Protective",
+        "Tidal"
+      ]
+    },
+    {
+      "name": "Robust Rune",
+      "qty": 1,
+      "runes": [
+        "Robust",
+        "Rage",
+        "Vision"
+      ]
+    },
+    {
+      "name": "Inspiration Rune",
+      "qty": 1,
+      "runes": [
+        "Inspiration",
+        "Electrocuting",
+        "Protective"
+      ]
+    },
+    {
+      "name": "Mind Rune",
+      "qty": 1,
+      "runes": [
+        "Mind",
+        "Volcanic",
+        "Fire"
+      ]
+    },
+    {
+      "name": "Storm Rune",
+      "qty": 1,
+      "runes": [
+        "Storm",
+        "Tidal",
+        "Cyclonic"
+      ]
+    },
+    {
+      "name": "Rebirth Rune",
+      "qty": 1,
+      "runes": [
+        "Rebirth",
+        "Vision",
+        "Protective"
+      ]
+    },
+    {
+      "name": "Body Rune",
+      "qty": 1,
+      "runes": [
+        "Body",
+        "Protective",
+        "Volcanic"
+      ]
+    },
+    {
+      "name": "Resolve Rune",
+      "qty": 1,
+      "runes": [
+        "Resolve",
+        "Tidal",
+        "Vision"
+      ]
+    },
+    {
+      "name": "Desert Rune",
+      "qty": 1,
+      "runes": [
+        "Desert",
+        "Rage",
+        "Cyclonic"
+      ]
+    },
+    {
+      "name": "Iron Rune",
+      "qty": 1,
+      "runes": [
+        "Iron",
+        "Protective",
+        "Cyclonic"
+      ]
+    },
+    {
+      "name": "Adept Rune",
+      "qty": 1,
+      "runes": [
+        "Adept",
+        "Moon",
+        "Vision"
+      ]
+    },
+    {
+      "name": "Glacial Rune",
+      "qty": 1,
+      "runes": [
+        "Glacial",
+        "Moon",
+        "Cyclonic"
+      ]
+    },
+    {
+      "name": "Vision Rune",
+      "qty": 1,
+      "runes": [
+        "Vision",
+        "Vision",
+        "Protective"
+      ]
+    },
+    {
+      "name": "Lesser Charging Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Charging",
+        "Cyclonic",
+        "Tidal"
+      ]
+    },
+    {
+      "name": "Lesser Ward Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Ward",
+        "Arcane",
+        "Moon"
+      ]
+    },
+    {
+      "name": "Lesser Mind Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Mind",
+        "Arcane",
+        "Electrocuting"
+      ]
+    },
+    {
+      "name": "Lesser Body Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Body",
+        "Stone",
+        "Electrocuting"
+      ]
+    },
+    {
+      "name": "Lesser Stone Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Stone",
+        "Stone",
+        "Cold"
+      ]
+    },
+    {
+      "name": "Lesser Robust Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Robust",
+        "Fire",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Lesser Inspiration Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Inspiration",
+        "Rebirth",
+        "Cold"
+      ]
+    },
+    {
+      "name": "Lesser Storm Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Storm",
+        "Lightning",
+        "Momentum"
+      ]
+    },
+    {
+      "name": "Lesser Rebirth Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Rebirth",
+        "Rebirth",
+        "Moon"
+      ]
+    },
+    {
+      "name": "Lesser Resolve Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Resolve",
+        "Lightning",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Lesser Desert Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Desert",
+        "Fire",
+        "Momentum"
+      ]
+    },
+    {
+      "name": "Lesser Iron Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Iron",
+        "Stone",
+        "Momentum"
+      ]
+    },
+    {
+      "name": "Lesser Adept Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Adept",
+        "Cold",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Lesser Glacial Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Glacial",
+        "Cold",
+        "Momentum"
+      ]
+    },
+    {
+      "name": "Lesser Vision Rune",
+      "qty": 1,
+      "runes": [
+        "Lesser_Vision",
+        "Rebirth",
+        "Electrocuting"
+      ]
+    },
+    {
+      "name": "Blacksmith's Whetstone",
+      "qty": 2,
+      "runes": [
+        "Fire",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Regal Orb",
+      "qty": 1,
+      "runes": [
+        "Adaptive",
+        "Moon"
+      ]
+    },
+    {
+      "name": "Arcanist's Etcher",
+      "qty": 2,
+      "runes": [
+        "Lightning",
+        "Arcane"
+      ]
+    },
+    {
+      "name": "Armourer's Scrap",
+      "qty": 2,
+      "runes": [
+        "Cold",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Exalted Orb",
+      "qty": 1,
+      "runes": [
+        "Adaptive",
+        "Protective"
+      ]
+    },
+    {
+      "name": "Artificer's Orb",
+      "qty": 1,
+      "runes": [
+        "Arcane",
+        "Tempest"
+      ]
+    },
+    {
+      "name": "Uncut Support Gem",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Stone"
+      ]
+    },
+    {
+      "name": "Uncut Skill Gem",
+      "qty": 1,
+      "runes": [
+        "Momentum",
+        "Fire"
+      ]
+    },
+    {
+      "name": "Orb of Transmutation",
+      "qty": 1,
+      "runes": [
+        "Tempest",
+        "Cold"
+      ]
+    },
+    {
+      "name": "Orb of Augmentation",
+      "qty": 1,
+      "runes": [
+        "Tempest",
+        "Lightning"
+      ]
+    }
+  ]
+}

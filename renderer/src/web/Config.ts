@@ -8,6 +8,10 @@ import type { ItemCheckWidget } from "./item-check/widget";
 import type { ItemSearchWidget } from "./item-search/widget";
 import { registry as widgetRegistry } from "./overlay/widget-registry.js";
 import { LibraryWidget } from "./library/widget";
+import {
+  ExpeditionOverlayWidget,
+  createDefaultExpeditionWidget,
+} from "./expedition-overlay/widget";
 
 const _config = shallowRef<Config | null>(null);
 let _lastSavedConfig: Config | null = null;
@@ -162,7 +166,7 @@ export interface Config {
 
 export const defaultConfig = (): Config => ({
   configVersion: 37,
-  forkConfigVersion: 1,
+  forkConfigVersion: 2,
   overlayKey: "Shift + Space",
   overlayBackground: "rgba(129, 139, 149, 0.15)",
   overlayBackgroundClose: true,
@@ -724,6 +728,31 @@ function upgradeConfig(_config: Config): Config {
     config.forkConfigVersion = 1;
   }
 
+  if ((config.forkConfigVersion ?? 0) < 2) {
+    const hasExpedition = config.widgets.some(
+      (w) => w.wmType === "expedition-overlay",
+    );
+    if (!hasExpedition) {
+      config.widgets.push({
+        ...createDefaultExpeditionWidget(),
+        wmId: Math.max(0, ...config.widgets.map((_) => _.wmId)) + 1,
+      });
+    }
+    config.forkConfigVersion = 2;
+  }
+
+  // Strip transient calibration flag so it can never persist across restarts
+  for (const w of config.widgets) {
+    if (w.wmType === "expedition-overlay" && Array.isArray(w.wmFlags)) {
+      w.wmFlags = w.wmFlags.filter(
+        (flag: string) => flag !== "expedition::calibrating",
+      );
+      if (!w.enabled && w.wmWants === "show") {
+        w.wmWants = "hide";
+      }
+    }
+  }
+
   /* eslint-enable */
 
   return config as unknown as Config;
@@ -817,6 +846,23 @@ function getConfigForHost(): HostConfig {
       keepModKeys: true,
     });
   }
+  const expedition = AppConfig("expedition-overlay") as
+    | ExpeditionOverlayWidget
+    | undefined;
+  if (expedition?.toggleKey) {
+    actions.push({
+      shortcut: expedition.toggleKey,
+      action: { type: "trigger-event", target: "expedition-toggle" },
+      keepModKeys: true,
+    });
+  }
+  if (expedition?.scanKey) {
+    actions.push({
+      shortcut: expedition.scanKey,
+      action: { type: "trigger-event", target: "expedition-scan" },
+      keepModKeys: true,
+    });
+  }
   for (const command of config.commands) {
     if (command.hotkey) {
       actions.push({
@@ -891,5 +937,13 @@ function getConfigForHost(): HostConfig {
     libraryOutputPath: library.libraryOutputPath,
     initialDelay: priceCheck.initialDelay,
     hideOverlayOnBlur: config.hideOverlayOnBlur,
+    expedition: expedition
+      ? {
+          enabled: expedition.enabled,
+          mode: expedition.mode,
+          pollIntervalMs: expedition.pollIntervalMs,
+          customRegion: expedition.customRegion,
+        }
+      : undefined,
   };
 }

@@ -17,6 +17,7 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       should_release: ${{ steps.rebase.outputs.should_release }}
     steps:

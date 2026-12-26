@@ -64,6 +64,36 @@
       <ui-toggle v-model="showStatusPill">
         {{ t(":show_status_pill") }}
       </ui-toggle>
+      <ui-toggle v-model="showRerollAdvisor">
+        {{ t(":show_reroll_advisor") }}
+      </ui-toggle>
+      <div
+        v-if="showRerollAdvisor"
+        class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pl-6 text-sm"
+      >
+        <ui-radio v-model="thresholdMode" value="auto">
+          {{ t(":threshold_auto") }}
+        </ui-radio>
+        <div class="flex items-center gap-1.5">
+          <ui-radio v-model="thresholdMode" value="custom">
+            {{ t(":threshold_custom") }}
+          </ui-radio>
+          <input
+            v-if="thresholdMode === 'custom'"
+            v-model.number="customThresholdValue"
+            type="number"
+            min="0.5"
+            max="500"
+            step="0.5"
+            class="font-poe w-16 rounded bg-gray-900 px-1.5 py-0.5 text-center text-gray-100"
+          />
+          <span
+            v-if="thresholdMode === 'custom'"
+            class="text-xs text-gray-500"
+            >c</span
+          >
+        </div>
+      </div>
     </div>
 
     <!-- Live mini preview aligned with Exiled Exchange 2 theme -->
@@ -72,6 +102,13 @@
         {{ t(":preview") }}
       </div>
       <div class="flex flex-col gap-1.5">
+        <div
+          v-if="showRerollAdvisor"
+          class="widget-default-style inline-flex w-fit items-center gap-2 border border-orange-500 px-2.5 py-1 text-xs"
+        >
+          <span class="font-semibold text-orange-300">↻ Reroll Remnant</span>
+          <span class="text-gray-400">· No good rune · best &lt; 2 c</span>
+        </div>
         <div
           class="widget-default-style inline-flex w-fit items-center gap-2 border border-green-500 px-2.5 py-1"
         >
@@ -225,6 +262,25 @@ const showRuneIndicators = configModelValue(
 );
 const runeFilter = configModelValue(() => widget.value, "runeFilter");
 const showStatusPill = configModelValue(() => widget.value, "showStatusPill");
+const showRerollAdvisor = computed<boolean>({
+  get: () => widget.value.showRerollAdvisor ?? true,
+  set: (v) => {
+    widget.value.showRerollAdvisor = v;
+  },
+});
+const thresholdMode = computed<"auto" | "custom">({
+  get: () => (widget.value.rerollThresholdChaos != null ? "custom" : "auto"),
+  set: (m) => {
+    widget.value.rerollThresholdChaos = m === "custom" ? 3 : null;
+  },
+});
+const customThresholdValue = computed<number>({
+  get: () => widget.value.rerollThresholdChaos ?? 3,
+  set: (val) => {
+    widget.value.rerollThresholdChaos =
+      Number.isFinite(val) && val > 0 ? val : 3;
+  },
+});
 
 const hasCustomRegion = computed(() => widget.value.customRegion != null);
 

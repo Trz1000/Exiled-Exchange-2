@@ -10,6 +10,8 @@ export interface ExpeditionOverlayWidget extends Widget {
   showItemNames: boolean;
   showRuneIndicators: boolean;
   runeFilter: "all" | "notable";
+  showRerollAdvisor: boolean;
+  rerollThresholdChaos: number | null;
   showStatusPill: boolean;
   customRegion: ExpeditionCaptureRegion | null;
 }
@@ -30,6 +32,8 @@ export function createDefaultExpeditionWidget(): ExpeditionOverlayWidget {
     showItemNames: false,
     showRuneIndicators: true,
     runeFilter: "all",
+    showRerollAdvisor: true,
+    rerollThresholdChaos: null,
     showStatusPill: true,
     customRegion: null,
   };

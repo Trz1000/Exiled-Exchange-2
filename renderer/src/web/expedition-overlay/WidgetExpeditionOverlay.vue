@@ -58,6 +58,81 @@
       {{ statusNotice }}
     </div>
 
+    <!-- Smart Remnant Reroll / Keep Advisor banner aligned beside the panel header -->
+    <div
+      v-if="
+        config.enabled &&
+        !isCalibrating &&
+        showAdvisor &&
+        advice &&
+        matchedRows.length > 0
+      "
+      class="fixed flex items-center"
+      :style="{
+        left: `calc(${(panelRightX * 100).toFixed(3)}% + 8px)`,
+        top: `${(bannerCenterY * 100).toFixed(3)}%`,
+        transform: 'translateY(-50%)',
+      }"
+    >
+      <div
+        class="widget-default-style flex items-center gap-2 border px-2.5 py-1 text-xs"
+        :class="advisorBorderClass(advice)"
+        style="background: rgba(26, 32, 44, 0.96)"
+      >
+        <span
+          class="whitespace-nowrap font-semibold"
+          :class="advisorHeadlineClass(advice)"
+        >
+          <span v-if="advice.verdict === 'reroll'" class="mr-0.5">↻</span>
+          <span v-else-if="advice.verdict === 'keep-reward'" class="mr-0.5"
+            >✓</span
+          >
+          {{ advice.headline }}
+        </span>
+        <span
+          v-if="
+            (advice.verdict === 'keep-reward' ||
+              advice.verdict === 'take-reward-or-rune') &&
+            advice.bestPrice &&
+            advice.bestFormatted
+          "
+          class="inline-flex items-center gap-1 font-semibold tabular-nums"
+          :style="
+            advice.bestPrice.currency === 'div'
+              ? { color: '#e4c29a' }
+              : undefined
+          "
+          :class="
+            advice.bestPrice.currency === 'div'
+              ? ''
+              : 'text-gray-100'
+          "
+        >
+          <span class="flex h-4 w-4 shrink-0 items-center justify-center">
+            <core-currency-img :currency="advice.bestPrice.currency" />
+          </span>
+          <span>{{ advice.bestFormatted }}</span>
+        </span>
+        <span class="whitespace-nowrap text-gray-400">· {{ advice.reason }}</span>
+        <span
+          v-if="
+            advice.verdict === 'reroll' &&
+            advice.rerollCost &&
+            advice.rerollCostFormatted
+          "
+          class="inline-flex items-center gap-1 whitespace-nowrap border-l border-gray-700 pl-2 text-gray-400"
+        >
+          <span>{{ t("expedition_overlay.liquid_cost") }}</span>
+          <span class="flex h-4 w-4 shrink-0 items-center justify-center">
+            <core-currency-img :currency="advice.rerollCost.currency" />
+          </span>
+          <span class="tabular-nums text-gray-200">{{
+            advice.rerollCostFormatted
+          }}</span>
+        </span>
+      </div>
+    </div>
+
     <!-- Aligned per-row price & gilded rune cards -->
     <template v-if="config.enabled && !isCalibrating && matchedRows.length > 0">
       <div
@@ -72,20 +147,8 @@
       >
         <div
           class="widget-default-style flex items-center gap-2 border px-2.5 py-1"
-          :class="
-            row.isBest
-              ? 'border-green-500'
-              : 'border-gray-700'
-          "
-          :style="{
-            background: row.isBest
-              ? 'rgba(26, 32, 44, 0.97)'
-              : 'rgba(26, 32, 44, 0.93)',
-            boxShadow: row.isBest
-              ? '0 0 0 1px rgba(72, 187, 120, 0.25), 0 2px 8px rgba(0, 0, 0, 0.85)'
-              : undefined,
-            minHeight: '1.85rem',
-          }"
+          :class="rowCardBorderClass(row)"
+          :style="rowCardStyle(row)"
         >
           <!-- Price: orb icon + smart amount (no redundant currency word) -->
           <template v-if="row.price">
@@ -238,8 +301,10 @@ import {
   type RuneshapeMeta,
 } from "./expedition-data";
 import {
+  computeRemnantAdvice,
   matchExpeditionRows,
   type MatchedExpeditionRow,
+  type RemnantAdvice,
 } from "./expedition-matcher";
 
 const CALIBRATE_FLAG = "expedition::calibrating";
@@ -405,6 +470,26 @@ const matchedRows = computed<MatchedExpeditionRow[]>(() => {
   );
 });
 
+const showAdvisor = computed(() => props.config.showRerollAdvisor ?? true);
+
+const advice = computed<RemnantAdvice | null>(() => {
+  const _version = poeninja.dbVersion.value;
+  if (_version < 0 || matchedRows.value.length === 0) return null;
+  return computeRemnantAdvice(
+    matchedRows.value,
+    poeninja.getPriceIndex(),
+    poeninja.allRates.value,
+    props.config.rerollThresholdChaos ?? null,
+  );
+});
+
+const bannerCenterY = computed(() => {
+  const first = matchedRows.value[0];
+  const pitch = lastScan.value?.rowPitch ?? 0.044;
+  if (!first) return 0.08;
+  return Math.max(0.03, first.centerY - Math.max(0.032, pitch));
+});
+
 const panelRightX = computed(() => {
   const x = lastScan.value?.panelRightX ?? 0.34;
   return Math.min(0.75, Math.max(0.15, x));
@@ -436,6 +521,60 @@ function priceTextClass(row: MatchedExpeditionRow): string {
       return "text-gray-500";
     default:
       return "text-gray-500";
+  }
+}
+
+function rowCardBorderClass(row: MatchedExpeditionRow): string {
+  if (row.isRecommendedRune && props.config.showRuneIndicators) {
+    return "border-yellow-500";
+  }
+  if (row.isBest) {
+    return "border-green-500";
+  }
+  return "border-gray-700";
+}
+
+function rowCardStyle(row: MatchedExpeditionRow): Record<string, string | undefined> {
+  const highlightRune = row.isRecommendedRune && props.config.showRuneIndicators;
+  return {
+    background:
+      highlightRune || row.isBest
+        ? "rgba(26, 32, 44, 0.97)"
+        : "rgba(26, 32, 44, 0.93)",
+    boxShadow: highlightRune
+      ? "0 0 0 1px rgba(236, 201, 75, 0.3), 0 2px 8px rgba(0, 0, 0, 0.85)"
+      : row.isBest
+        ? "0 0 0 1px rgba(72, 187, 120, 0.25), 0 2px 8px rgba(0, 0, 0, 0.85)"
+        : undefined,
+    minHeight: "1.8rem",
+  };
+}
+
+function advisorBorderClass(adv: RemnantAdvice): string {
+  switch (adv.verdict) {
+    case "reroll":
+      return "border-orange-500";
+    case "take-rune":
+      return "border-yellow-500";
+    case "keep-reward":
+    case "take-reward-or-rune":
+      return "border-green-500";
+    case "caution-high-slot":
+      return "border-blue-500";
+  }
+}
+
+function advisorHeadlineClass(adv: RemnantAdvice): string {
+  switch (adv.verdict) {
+    case "reroll":
+      return "text-orange-300";
+    case "take-rune":
+      return "text-yellow-200";
+    case "keep-reward":
+    case "take-reward-or-rune":
+      return "text-green-300";
+    case "caution-high-slot":
+      return "text-blue-300";
   }
 }
 

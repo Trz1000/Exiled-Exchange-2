@@ -14,8 +14,10 @@ import {
   detectRowGildedTiles,
   downscaleBgraIfNeeded,
   encodeTopDownBgraBmp,
+  estimatePanelLayout,
   findParchmentRightEdge,
   hasParchmentPanel,
+  isLineOnParchment,
   type OcrLineBox,
 } from "./pixel-analysis";
 import { WinOcrWorker } from "./WinOcrWorker";
@@ -161,6 +163,8 @@ export class ExpeditionScanner {
           panelOpen: false,
           manual: true,
           panelRightX: 0.35,
+          headerCenterY: 0.08,
+          rowPitch: 0.044,
           rows: [],
           elapsedMs: 0,
           error: "Expedition OCR is supported on Windows only.",
@@ -258,7 +262,10 @@ export class ExpeditionScanner {
             }));
       this.lastHash = cropped.hash;
 
-      const candidateLines = filterPanelLines(rawLines, cropped.width);
+      const candidateLines = filterPanelLines(rawLines, cropped.width).filter(
+        (line) =>
+          isLineOnParchment(cropped.data, cropped.width, cropped.height, line),
+      );
       if (candidateLines.length === 0) {
         if (this.wasPanelOpen || manual) {
           this.emitClosed(manual);
@@ -272,7 +279,14 @@ export class ExpeditionScanner {
         cropped.height,
         candidateLines,
       );
+      const layout = estimatePanelLayout(
+        cropped.data,
+        cropped.width,
+        cropped.height,
+        candidateLines,
+      );
 
+      let prevLineBottomY: number | undefined;
       const rows: ExpeditionOcrRow[] = candidateLines.map((line) => {
         const gilded = detectRowGildedTiles(
           cropped.data,
@@ -280,11 +294,15 @@ export class ExpeditionScanner {
           cropped.height,
           line,
           panelRightCropX,
+          layout,
+          prevLineBottomY,
         );
+        prevLineBottomY = line.y + line.height;
         return {
           text: line.text,
           y: (rect.y + line.y) / bounds.height,
           height: line.height / bounds.height,
+          centerY: (rect.y + gilded.centerY) / bounds.height,
           rowTop: (rect.y + gilded.rowTop) / bounds.height,
           rowHeight:
             Math.max(1, gilded.rowBottom - gilded.rowTop + 1) / bounds.height,
@@ -295,11 +313,20 @@ export class ExpeditionScanner {
         };
       });
 
+      const firstCenterCropY =
+        candidateLines[0].y + candidateLines[0].height * 0.45;
+      const headerCropY = Math.max(
+        10,
+        firstCenterCropY - layout.rowPitch * 0.98,
+      );
+
       this.wasPanelOpen = true;
       this.emitResult({
         panelOpen: true,
         manual,
         panelRightX: (rect.x + panelRightCropX) / bounds.width,
+        headerCenterY: (rect.y + headerCropY) / bounds.height,
+        rowPitch: layout.rowPitch / bounds.height,
         rows,
         elapsedMs: Date.now() - t0,
       });
@@ -317,6 +344,8 @@ export class ExpeditionScanner {
           panelOpen: false,
           manual: true,
           panelRightX: 0.35,
+          headerCenterY: 0.08,
+          rowPitch: 0.044,
           rows: [],
           elapsedMs: Date.now() - t0,
           error: msg,
@@ -430,6 +459,8 @@ export class ExpeditionScanner {
       panelOpen: false,
       manual,
       panelRightX: 0.35,
+      headerCenterY: 0.08,
+      rowPitch: 0.044,
       rows: [],
       elapsedMs: 0,
     });

@@ -18,13 +18,15 @@ export interface ExpeditionOcrRow {
   /** Normalized 0..1 coordinates relative to game client bounds */
   y: number;
   height: number;
+  /** Exact normalized vertical center (0..1) locked to the OCR reward text row */
+  centerY: number;
   rowTop: number;
   rowHeight: number;
   textXLeft: number;
   xRight: number;
   /** 0-based rune tile indices with a detected gilded succession cage */
   gildedIndices: number[];
-  /** Number of rune tiles detected visually on this row */
+  /** Number of rune tiles detected visually on this row (0 when geometric slot mapping is used directly) */
   detectedTileCount: number;
 }
 
@@ -33,6 +35,10 @@ export interface ExpeditionScanResult {
   manual: boolean;
   /** Normalized 0..1 right edge of the parchment panel */
   panelRightX: number;
+  /** Normalized 0..1 vertical center for the header/advisor banner above Row 1 */
+  headerCenterY: number;
+  /** Normalized 0..1 row-to-row pitch for placing header banner cleanly above Row 1 */
+  rowPitch: number;
   rows: ExpeditionOcrRow[];
   elapsedMs: number;
   error?: string;

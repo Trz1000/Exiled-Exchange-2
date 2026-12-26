@@ -16,10 +16,16 @@ export interface OcrLineBox {
 }
 
 export interface RowGildedDetection {
+  centerY: number;
   rowTop: number;
   rowBottom: number;
   gildedIndices: number[];
   detectedTileCount: number;
+}
+
+export interface PanelLayoutMetrics {
+  stripLeft: number;
+  rowPitch: number;
 }
 
 /**
@@ -101,38 +107,40 @@ export function cropBgraWithHash(
 }
 
 /**
- * Checks whether a BGRA pixel matches PoE 2's warm tan/parchment book & row strip palette.
+ * Checks whether a BGRA pixel matches PoE 2's warm cream/tan parchment book & row strip palette.
+ * Allows bright ivory/cream rows up to R=255 so high UI brightness / HDR monitors match cleanly.
  */
 export function isParchmentPixel(b: number, g: number, r: number): boolean {
-  if (r < 95 || r > 235) return false;
+  if (r < 95) return false;
   if (r < g || g < b) return false;
   const rb = r - b;
   const gb = g - b;
   const rg = r - g;
-  if (rb < 16 || rb > 82) return false;
-  if (gb < 6 || rg > 48) return false;
+  if (rb < 10 || rb > 92) return false;
+  if (gb < 4 || rg > 54) return false;
   const sat = rb / r;
-  return sat >= 0.11 && sat <= 0.48;
+  return sat >= 0.05 && sat <= 0.5;
 }
 
 /**
  * Checks whether a BGRA pixel matches the bright golden succession cage drawn around gilded runes.
- * Uses saturation >= 0.38 and value >= 0.70 to separate the bright gold succession cage
- * from the duller warm tan inner bevel of plain parchment rune plates.
+ * Uses saturation >= 0.34 and value >= 0.65 across hue [32, 62] to reliably detect bright gold
+ * vertical cage frames across varying UI brightness / HDR settings while staying distinct from
+ * plain warm parchment.
  */
 export function isGildedGoldPixel(b: number, g: number, r: number): boolean {
   const max = r > g ? (r > b ? r : b) : g > b ? g : b;
-  if (max < 178) return false; // V >= ~0.70
+  if (max < 165) return false; // V >= ~0.65
   const min = r < g ? (r < b ? r : b) : g < b ? g : b;
   const delta = max - min;
   if (delta === 0) return false;
   const sat = delta / max;
-  if (sat < 0.38) return false;
+  if (sat < 0.34) return false;
 
-  // Hue must be in warm gold/yellow range [34 deg, 58 deg], where r is max and g >= b.
+  // Hue must be in warm gold/yellow range [32 deg, 62 deg], where r is max and g >= b.
   if (r !== max || g < b) return false;
   const hue = (60 * (g - b)) / delta;
-  return hue >= 34 && hue <= 58;
+  return hue >= 32 && hue <= 62;
 }
 
 /**
@@ -285,12 +293,125 @@ export function findParchmentRightEdge(
 }
 
 /**
+ * Checks whether an OCR line sits inside a warm parchment reward strip (filters out stray
+ * HUD labels like "Reserved" / "Life" below the Runeshape Combinations book).
+ */
+export function isLineOnParchment(
+  cropBgra: Buffer,
+  width: number,
+  height: number,
+  line: OcrLineBox,
+): boolean {
+  const stride = width * 4;
+  const x0 = clampInt(Math.round(line.x - 4), 0, width - 1);
+  const x1 = clampInt(Math.round(line.x + line.width + 4), x0, width - 1);
+  const yAbove = clampInt(Math.round(line.y - 3), 0, height - 1);
+  const yMid = clampInt(Math.round(line.y + line.height * 0.5), 0, height - 1);
+  const yBelow = clampInt(Math.round(line.y + line.height + 3), 0, height - 1);
+  const ys = [yAbove, yMid, yBelow];
+
+  let total = 0;
+  let warm = 0;
+  const samples = 10;
+  for (const y of ys) {
+    const rowOff = y * stride;
+    for (let i = 0; i < samples; i++) {
+      const x = Math.round(x0 + ((x1 - x0) * i) / (samples - 1));
+      const off = rowOff + x * 4;
+      total++;
+      if (isParchmentPixel(cropBgra[off], cropBgra[off + 1], cropBgra[off + 2])) {
+        warm++;
+      }
+    }
+  }
+  return total > 0 && warm / total >= 0.35;
+}
+
+/**
+ * Computes scale-invariant layout metrics (`stripLeft` and `rowPitch`) directly from the
+ * detected OCR lines and the sharp dark-book-margin -> warm-parchment left edge.
+ */
+export function estimatePanelLayout(
+  cropBgra: Buffer,
+  width: number,
+  height: number,
+  lines: readonly OcrLineBox[],
+): PanelLayoutMetrics {
+  // 1. Estimate rowPitch from median spacing between consecutive OCR line centers
+  const deltas: number[] = [];
+  const centers = lines.map((l) => l.y + l.height * 0.5).sort((a, b) => a - b);
+  const maxSingleRowGap = Math.max(24, height * 0.14);
+  for (let i = 1; i < centers.length; i++) {
+    const d = centers[i] - centers[i - 1];
+    if (d >= 16 && d <= maxSingleRowGap) {
+      deltas.push(d);
+    }
+  }
+  let rowPitch: number;
+  if (deltas.length > 0) {
+    deltas.sort((a, b) => a - b);
+    rowPitch = deltas[Math.floor(deltas.length / 2)];
+  } else {
+    const avgH =
+      lines.length > 0
+        ? lines.reduce((sum, l) => sum + l.height, 0) / lines.length
+        : 14;
+    rowPitch = Math.max(24, Math.round(avgH * 2.55));
+  }
+
+  // 2. Measure stripLeft (transition from dark book left border into warm parchment strip)
+  const stride = width * 4;
+  const maxScanX = Math.min(width - 1, Math.round(width * 0.32));
+  const leftEdges: number[] = [];
+
+  for (const line of lines.slice(0, 8)) {
+    const cy = clampInt(Math.round(line.y + line.height * 0.45), 2, height - 3);
+    const halfSpan = Math.max(4, Math.round(rowPitch * 0.25));
+    const y0 = Math.max(0, cy - halfSpan);
+    const y1 = Math.min(height - 1, cy + halfSpan);
+    const sampleCount = Math.max(1, y1 - y0 + 1);
+
+    let sawDarkBookMargin = false;
+    for (let x = 2; x < maxScanX; x++) {
+      let dark = 0;
+      let warm = 0;
+      for (let y = y0; y <= y1; y++) {
+        const off = y * stride + x * 4;
+        const b = cropBgra[off];
+        const g = cropBgra[off + 1];
+        const r = cropBgra[off + 2];
+        const lum = (r * 3 + g * 6 + b) / 10;
+        if (lum < 115) dark++;
+        if (isParchmentPixel(b, g, r)) warm++;
+      }
+      if (!sawDarkBookMargin) {
+        if (dark / sampleCount >= 0.6) sawDarkBookMargin = true;
+      } else if (warm / sampleCount >= 0.45) {
+        leftEdges.push(x);
+        break;
+      }
+    }
+  }
+
+  leftEdges.sort((a, b) => a - b);
+  const stripLeft =
+    leftEdges.length > 0
+      ? leftEdges[Math.floor(leftEdges.length / 2)]
+      : Math.round(width * 0.08);
+
+  return { stripLeft, rowPitch };
+}
+
+/**
  * Detects which rune tile slots (0-based left-to-right) on a reward row carry the gilded
- * golden succession cage.
+ * golden succession cage using a brightness-immune paired vertical gold-bar detector.
  *
- * Crucially tests the OUTER PERIMETER (top, bottom, left, right borders) of each tile slot
- * rather than tile interior pixels so non-gilded Opulent runes (which have gold glyph ink
- * inside a plain brown plate frame) never false-positive.
+ * A real gilded cage always renders TWO tall vertical bright-gold bars separated horizontally
+ * by ~1 tile width (~0.65..0.96 * rowPitch). Non-gilded Opulent runes only have sparse gold
+ * glyph strokes in the interior and never form a paired full-height vertical bar pair.
+ *
+ * Anchors `centerY` directly to the OCR text line center so cards never overshoot into the
+ * header or neighboring rows on bright / HDR displays.
  */
 export function detectRowGildedTiles(
   cropBgra: Buffer,
@@ -298,238 +419,150 @@ export function detectRowGildedTiles(
   height: number,
   line: OcrLineBox,
   panelRightX: number,
+  layout?: PanelLayoutMetrics,
+  prevLineBottomY?: number,
 ): RowGildedDetection {
   const stride = width * 4;
-  const textCenterY = clampInt(
-    Math.round(line.y + line.height * 0.5),
-    0,
-    height - 1,
-  );
-  const estLineH = Math.max(10, line.height);
+  const rowPitch =
+    layout?.rowPitch ?? Math.max(24, Math.round(line.height * 2.55));
+  const stripLeft =
+    layout?.stripLeft ?? estimatePanelLayout(cropBgra, width, height, [line]).stripLeft;
 
-  // 1. Find vertical bounds of the enclosing parchment row strip by scanning up/down for
-  //    the horizontal dark frame line separating adjacent reward rows.
-  const probeXs: number[] = [];
-  const probeLeft = clampInt(Math.round(line.x + line.width * 0.15), 2, width - 3);
-  const probeRight = clampInt(
-    Math.min(panelRightX - 10, line.x + line.width),
-    probeLeft + 4,
-    width - 2,
-  );
-  for (let i = 0; i < 6; i++) {
-    probeXs.push(
-      Math.round(probeLeft + ((probeRight - probeLeft) * i) / 5),
-    );
-  }
+  // Exact vertical anchor locked directly to the OCR reward text pixels (±1.5px across all rows)
+  const centerY = line.y + line.height * 0.45;
+  const halfRow = rowPitch * 0.48;
+  const rowTop = clampInt(Math.round(centerY - halfRow), 0, height - 1);
+  const rowBottom = clampInt(Math.round(centerY + halfRow), rowTop, height - 1);
 
-  const isRowSeparatorY = (y: number): boolean => {
-    if (y <= 1 || y >= height - 2) return true;
-    let dark = 0;
-    for (const x of probeXs) {
-      const off = y * stride + x * 4;
-      const lum =
-        (cropBgra[off + 2] * 3 + cropBgra[off + 1] * 6 + cropBgra[off]) / 10;
-      if (lum < 128) dark++;
-    }
-    return dark >= Math.ceil(probeXs.length * 0.65);
-  };
+  // 1. Primary scan: single-line row icon strip immediately left of the OCR reward text
+  const halfTile = Math.max(6, Math.round(rowPitch * 0.36));
+  const singleY0 = clampInt(Math.round(centerY - halfTile), 0, height - 1);
+  const singleY1 = clampInt(Math.round(centerY + halfTile), singleY0, height - 1);
+  const singleMaxX = clampInt(Math.round(line.x - 2), stripLeft, width - 1);
 
-  // Scan down from below the text baseline to find bottom border of this row strip.
-  const maxDown = Math.max(24, Math.round(estLineH * 2.2));
-  let rowBottom = clampInt(Math.round(line.y + estLineH * 1.4), 0, height - 1);
-  for (
-    let y = clampInt(Math.round(line.y + estLineH + 2), 0, height - 1);
-    y <= Math.min(height - 1, textCenterY + maxDown);
-    y++
-  ) {
-    if (isRowSeparatorY(y)) {
-      rowBottom = y - 1;
-      break;
-    }
-  }
-
-  // Scan up from above the text to find top border of this row strip.
-  // Allow enough upward range to capture wrapped 2-line rows (6-10 rune icons above text).
-  const maxUp = Math.max(36, Math.round(estLineH * 5.2));
-  let rowTop = clampInt(Math.round(line.y - estLineH * 0.9), 0, height - 1);
-  for (
-    let y = clampInt(Math.round(line.y - 3), 0, height - 1);
-    y >= Math.max(0, line.y - maxUp);
-    y--
-  ) {
-    if (isRowSeparatorY(y)) {
-      rowTop = y + 1;
-      break;
-    }
-  }
-
-  // If there is a full tile band above the text, it's a wrapped 2-line row.
-  const aboveTextH = Math.max(0, line.y - rowTop);
-  const isTwoLine = aboveTextH >= Math.max(20, estLineH * 1.6);
-
-  const tileTop = rowTop;
-  const tileBottom = isTwoLine
-    ? clampInt(Math.round(line.y - 2), rowTop + 14, rowBottom)
-    : rowBottom;
-  const tileBandHeight = Math.max(14, tileBottom - tileTop + 1);
-
-  // 2. Locate exact square rune plates directly from their dark vertical border pairs
-  //    so tile alignment never drifts across 2-10 runes and never overlaps neighbors.
-  const searchRight = isTwoLine
-    ? clampInt(panelRightX - 8, 20, width - 1)
-    : clampInt(Math.round(line.x - 4), 20, width - 1);
-
-  const plates = findRunePlateBounds(
+  let gildedIndices = findGildedSlotsInBand(
     cropBgra,
     stride,
     width,
-    tileTop,
-    tileBottom,
-    tileBandHeight,
-    searchRight,
+    stripLeft,
+    singleMaxX,
+    singleY0,
+    singleY1,
+    rowPitch,
   );
-  if (plates.length === 0) {
-    return {
-      rowTop,
-      rowBottom,
-      gildedIndices: [],
-      detectedTileCount: 0,
-    };
-  }
 
-  // 3. For each detected rune plate [x0..x1], sample strictly OUTSIDE its dark plate frame
-  //    (where the bright golden succession cage & crown tabs live). Because we stay outside
-  //    [x0..x1], inner tan bevels and Opulent's interior gold glyph ink produce ~0.00.
-  const gildedIndices: number[] = [];
-  for (let slot = 0; slot < plates.length; slot++) {
-    const { x0, x1 } = plates[slot];
-    const plateW = x1 - x0 + 1;
-    const cageW = Math.max(2, Math.round(plateW * 0.1));
-    const innerTop = tileTop + 2;
-    const innerBot = Math.max(innerTop, tileBottom - 2);
-
-    const leftOutX0 = Math.max(0, x0 - cageW - 1);
-    const leftOutX1 = Math.max(0, x0 - 1);
-    const rightOutX0 = Math.min(width - 1, x1 + 1);
-    const rightOutX1 = Math.min(width - 1, x1 + cageW + 1);
-
-    const leftOut = goldFraction(
-      cropBgra,
-      stride,
-      leftOutX0,
-      leftOutX1,
-      innerTop,
-      innerBot,
-    );
-    const rightOut = goldFraction(
-      cropBgra,
-      stride,
-      rightOutX0,
-      rightOutX1,
-      innerTop,
-      innerBot,
-    );
-
-    const topOutY0 = Math.max(0, tileTop - 1);
-    const topOutY1 = Math.min(height - 1, tileTop + cageW);
-    const botOutY0 = Math.max(0, tileBottom - cageW);
-    const botOutY1 = Math.min(height - 1, tileBottom + 1);
-    const topOut = goldFraction(cropBgra, stride, x0, x1, topOutY0, topOutY1);
-    const botOut = goldFraction(cropBgra, stride, x0, x1, botOutY0, botOutY1);
-
-    // A real gilded cage wraps both left AND right outside the dark plate frame
-    // plus top/bottom crown borders. Non-gilded plates (including Opulent) score ~0.00.
-    if (
-      leftOut >= 0.1 &&
-      rightOut >= 0.1 &&
-      (topOut >= 0.04 || botOut >= 0.08 || leftOut + rightOut >= 0.35)
-    ) {
-      gildedIndices.push(slot);
+  // 2. Wrapped 2-line row fallback (6-10 runes spanning full row width above the text):
+  //    scan the band directly above the text only if no previous reward row occupies it.
+  if (gildedIndices.length === 0) {
+    const upperCenterY = centerY - rowPitch * 0.92;
+    const upperY0 = clampInt(Math.round(upperCenterY - halfTile), 0, height - 1);
+    const upperY1 = clampInt(Math.round(upperCenterY + halfTile), upperY0, height - 1);
+    const hasSpaceAbove =
+      prevLineBottomY === undefined || upperY0 > prevLineBottomY + 4;
+    if (hasSpaceAbove && upperY1 < line.y - 2) {
+      const wrapMaxX = clampInt(Math.round(panelRightX - 6), stripLeft, width - 1);
+      gildedIndices = findGildedSlotsInBand(
+        cropBgra,
+        stride,
+        width,
+        stripLeft,
+        wrapMaxX,
+        upperY0,
+        upperY1,
+        rowPitch,
+      );
     }
   }
 
   return {
+    centerY,
     rowTop,
     rowBottom,
     gildedIndices,
-    detectedTileCount: plates.length,
+    // Geometric grid maps gilded cages directly to absolute 0-based slots without depending
+    // on fragile dark-border plate counting.
+    detectedTileCount: 0,
   };
 }
 
-function findRunePlateBounds(
+function findGildedSlotsInBand(
   bgra: Buffer,
   stride: number,
   width: number,
-  tileTop: number,
-  tileBottom: number,
-  tileBandHeight: number,
-  searchRight: number,
-): Array<{ x0: number; x1: number }> {
-  // Sample the middle 75% vertically so horizontal row borders don't trigger vertical checks.
-  const yPad = Math.max(2, Math.round(tileBandHeight * 0.14));
-  const y0 = tileTop + yPad;
-  const y1 = Math.max(y0, tileBottom - yPad);
-  const sampleCount = y1 - y0 + 1;
-  if (sampleCount < 6) return [];
+  stripLeft: number,
+  maxX: number,
+  y0: number,
+  y1: number,
+  rowPitch: number,
+): number[] {
+  const xStart = clampInt(Math.floor(stripLeft), 0, width - 1);
+  const xEnd = clampInt(Math.ceil(maxX), xStart, width - 1);
+  const spanY = y1 - y0 + 1;
+  if (spanY < 8 || xEnd - xStart < rowPitch * 0.7) return [];
 
-  // Walk past the left book border into the parchment strip first.
-  let startX = -1;
-  const maxStartX = Math.min(searchRight, Math.round(width * 0.35));
-  for (let x = 4; x < maxStartX; x++) {
-    let warm = 0;
-    for (let y = y0; y <= y1; y += 2) {
-      const off = y * stride + x * 4;
-      if (isParchmentPixel(bgra[off], bgra[off + 1], bgra[off + 2])) warm++;
-    }
-    if (warm >= Math.ceil((sampleCount / 2) * 0.45)) {
-      startX = x;
-      break;
-    }
-  }
-  if (startX < 0) return [];
-
-  // Find every strong dark vertical border column (dark brown square plate left/right edges).
-  const isBorderCol = (x: number): boolean => {
-    let dark = 0;
+  // Per-column vertical gold pixel density
+  const colCount = xEnd - xStart + 1;
+  const colGold = new Float32Array(colCount);
+  for (let i = 0; i < colCount; i++) {
+    const x = xStart + i;
+    let hits = 0;
     for (let y = y0; y <= y1; y++) {
       const off = y * stride + x * 4;
-      const lum = (bgra[off + 2] * 3 + bgra[off + 1] * 6 + bgra[off]) / 10;
-      if (lum < 125) dark++;
-    }
-    return dark / sampleCount >= 0.7;
-  };
-
-  const borderXs: number[] = [];
-  let x = startX;
-  while (x < searchRight) {
-    if (isBorderCol(x)) {
-      // Collapse contiguous 1-3px thick border into its center x
-      let end = x;
-      while (end + 1 < searchRight && isBorderCol(end + 1)) end++;
-      if (end - x <= 4) {
-        borderXs.push(Math.round((x + end) / 2));
+      if (isGildedGoldPixel(bgra[off], bgra[off + 1], bgra[off + 2])) {
+        hits++;
       }
-      x = end + 1;
+    }
+    colGold[i] = hits / spanY;
+  }
+
+  // Extract contiguous vertical gold bar peaks (tall vertical edges of the gilded cage)
+  const bars: Array<{ x: number; v: number }> = [];
+  let idx = 0;
+  while (idx < colCount) {
+    if (colGold[idx] >= 0.34) {
+      let bestX = xStart + idx;
+      let bestV = colGold[idx];
+      let j = idx;
+      while (j + 1 < colCount && colGold[j + 1] >= 0.28) {
+        j++;
+        if (colGold[j] > bestV) {
+          bestV = colGold[j];
+          bestX = xStart + j;
+        }
+      }
+      bars.push({ x: bestX, v: bestV });
+      idx = j + 1;
     } else {
-      x++;
+      idx++;
     }
   }
 
-  // Pair consecutive border columns separated by a valid square plate width (~0.68..1.08 * tileBandHeight).
-  const minPlateW = Math.max(12, Math.round(tileBandHeight * 0.68));
-  const maxPlateW = Math.round(tileBandHeight * 1.08);
-  const plates: Array<{ x0: number; x1: number }> = [];
+  // Pair left + right cage bars separated by ~1 rune plate width (0.65..0.96 * rowPitch)
+  const minCageW = rowPitch * 0.65;
+  const maxCageW = rowPitch * 0.96;
+  const tileStride = rowPitch * 0.855;
+  const firstTileLeft = stripLeft + rowPitch * 0.13;
 
+  const slots = new Set<number>();
   let i = 0;
-  while (i < borderXs.length && plates.length < 10) {
-    const leftX = borderXs[i];
+  while (i < bars.length) {
+    const left = bars[i];
     let paired = false;
-    for (let j = i + 1; j < borderXs.length; j++) {
-      const span = borderXs[j] - leftX;
-      if (span < minPlateW) continue;
-      if (span > maxPlateW) break;
-      if (tileSlotHasContent(bgra, stride, leftX, borderXs[j], tileTop, tileBottom)) {
-        plates.push({ x0: leftX, x1: borderXs[j] });
+    for (let j = i + 1; j < bars.length; j++) {
+      const right = bars[j];
+      const w = right.x - left.x;
+      if (w < minCageW) continue;
+      if (w > maxCageW) break;
+      const hi = Math.max(left.v, right.v);
+      const lo = Math.min(left.v, right.v);
+      if (hi >= 0.55 && lo >= 0.34 && left.v + right.v >= 1.0) {
+        const cageCenterX = (left.x + right.x) * 0.5;
+        const slot = Math.round(
+          (cageCenterX - (firstTileLeft + tileStride * 0.45)) / tileStride,
+        );
+        if (slot >= 0 && slot <= 9) {
+          slots.add(slot);
+        }
         i = j + 1;
         paired = true;
         break;
@@ -538,61 +571,7 @@ function findRunePlateBounds(
     if (!paired) i++;
   }
 
-  return plates;
-}
-
-function tileSlotHasContent(
-  bgra: Buffer,
-  stride: number,
-  x0: number,
-  x1: number,
-  y0: number,
-  y1: number,
-): boolean {
-  const padX = Math.max(2, Math.floor((x1 - x0) * 0.18));
-  const padY = Math.max(2, Math.floor((y1 - y0) * 0.18));
-  let total = 0;
-  let nonParchment = 0;
-
-  for (let y = y0 + padY; y <= y1 - padY; y += 2) {
-    const rowOff = y * stride;
-    for (let x = x0 + padX; x <= x1 - padX; x += 2) {
-      total++;
-      const off = rowOff + x * 4;
-      const b = bgra[off];
-      const g = bgra[off + 1];
-      const r = bgra[off + 2];
-      const lum = (r * 3 + g * 6 + b) / 10;
-      if (lum < 118 || isGildedGoldPixel(b, g, r) || (!isParchmentPixel(b, g, r) && lum < 170)) {
-        nonParchment++;
-      }
-    }
-  }
-
-  return total > 0 && nonParchment / total >= 0.08;
-}
-
-function goldFraction(
-  bgra: Buffer,
-  stride: number,
-  x0: number,
-  x1: number,
-  y0: number,
-  y1: number,
-): number {
-  let hits = 0;
-  let total = 0;
-  for (let y = y0; y <= y1; y++) {
-    const rowOff = y * stride;
-    for (let x = x0; x <= x1; x++) {
-      total++;
-      const off = rowOff + x * 4;
-      if (isGildedGoldPixel(bgra[off], bgra[off + 1], bgra[off + 2])) {
-        hits++;
-      }
-    }
-  }
-  return total > 0 ? hits / total : 0;
+  return Array.from(slots).sort((a, b) => a - b);
 }
 
 function clampInt(val: number, min: number, max: number): number {

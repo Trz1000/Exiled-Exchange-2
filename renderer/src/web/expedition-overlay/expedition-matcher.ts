@@ -17,6 +17,7 @@ import {
 export interface ParsedRewardLine {
   rawText: string;
   qty: number;
+  hasExplicitQty: boolean;
   name: string;
   level: number | null;
   isUnmarketableSkill: boolean;
@@ -27,18 +28,42 @@ export interface MatchedExpeditionRow {
   rawText: string;
   displayName: string;
   qty: number;
-  /** Vertical anchor (0..1) relative to game height — centered on the game row strip */
+  /** Vertical anchor (0..1) relative to game height — locked to the OCR reward text row */
   centerY: number;
   rowTop: number;
   rowHeight: number;
-  /** Total row value in Divines, or null when unpriced (e.g. Unique Jewellery / Skill row) */
+  /** Total row value in Divines (unitPrice * qty), or null when unpriced */
   totalDiv: number | null;
   price: CurrencyValue | null;
+  unitPrice: CurrencyValue | null;
   formattedAmount: string;
   isBest: boolean;
+  /** Highlighted when this row carries a top-tier propagation rune (Opulent/Power/Bond/Time) */
+  isRecommendedRune: boolean;
   priceTier: "div" | "high-chaos" | "chaos" | "exalted" | "unpriced";
   gildedRunes: RuneshapeMeta[];
   matchedRecipeName: string | null;
+  recipeRuneCount: number;
+}
+
+export type RemnantVerdict =
+  | "reroll"
+  | "take-rune"
+  | "keep-reward"
+  | "take-reward-or-rune"
+  | "caution-high-slot";
+
+export interface RemnantAdvice {
+  verdict: RemnantVerdict;
+  headline: string;
+  reason: string;
+  topRune: RuneshapeMeta | null;
+  bestPrice: CurrencyValue | null;
+  bestFormatted: string | null;
+  rerollCost: CurrencyValue | null;
+  rerollCostFormatted: string | null;
+  thresholdChaos: number;
+  maxSlots: number;
 }
 
 const GENERIC_UNPRICED_PATTERNS: RegExp[] = [
@@ -48,9 +73,29 @@ const GENERIC_UNPRICED_PATTERNS: RegExp[] = [
   /^verisium\s+pile$/i,
 ];
 
+/** Priority order for top carry-over propagation runes (PoE 2 Expedition meta). */
+const GREAT_RUNE_PRIORITY: Record<string, number> = {
+  Opulent: 0,
+  Power: 1,
+  Bond: 2,
+  Time: 3,
+};
+
+function decodeOcrQtyToken(raw: string): number | null {
+  const digits = raw
+    .replace(/[Il|!]/g, "1")
+    .replace(/[Oo]/g, "0")
+    .replace(/[Zz]/g, "2")
+    .replace(/[Ss]/g, "5");
+  if (!/^\d{1,3}$/.test(digits)) return null;
+  const parsed = Number.parseInt(digits, 10);
+  if (!Number.isFinite(parsed) || parsed < 1 || parsed > 999) return null;
+  return parsed;
+}
+
 /**
  * Parses an OCR'd reward text line from PoE 2's Runeshape Combinations panel.
- * Handles Fontin serif OCR confusions on leading quantities (e.g. "IX " / "lx " -> 1x).
+ * Handles Fontin serif OCR confusions on leading quantities (e.g. "IX ", "lx ", "l0x ", "3xDivine").
  */
 export function parseRewardLine(rawText: string): ParsedRewardLine | null {
   let text = rawText.trim().replace(/\s+/g, " ");
@@ -64,29 +109,38 @@ export function parseRewardLine(rawText: string): ParsedRewardLine | null {
     return {
       rawText,
       qty: 1,
+      hasExplicitQty: false,
       name: skillMatch[2].trim(),
       level: Number(skillMatch[1]),
       isUnmarketableSkill: true,
     };
   }
 
-  // Parse leading quantity token: "3x Exalted Orb", "IX Ancient Rune of Decay", "lx ...", "10× ..."
+  // Parse leading quantity token: "6x Armourer's Scrap", "IX Ancient Rune of Decay",
+  // "l0x Chaos Orb", "3xDivine Orb" (missing space before uppercase letter), "10× ..."
   let qty = 1;
-  const leadQty = text.match(/^([0-9Il|!]{1,3})\s*[xX×]\s+(.+)$/);
-  if (leadQty) {
-    const digits = leadQty[1].replace(/[Il|!]/g, "1");
-    const parsedQty = Number.parseInt(digits, 10);
-    if (Number.isFinite(parsedQty) && parsedQty >= 1 && parsedQty <= 999) {
+  let hasExplicitQty = false;
+  const leadQtySpaced = text.match(/^([0-9Il|!OoZzSs]{1,3})\s*[xX×]\s+(.+)$/);
+  const leadQtyTight = !leadQtySpaced
+    ? text.match(/^([0-9Il|!]{1,3})[xX×]([A-Z].+)$/)
+    : null;
+  const leadMatch = leadQtySpaced ?? leadQtyTight;
+
+  if (leadMatch) {
+    const parsedQty = decodeOcrQtyToken(leadMatch[1]);
+    if (parsedQty !== null) {
       qty = parsedQty;
-      text = leadQty[2].trim();
+      hasExplicitQty = true;
+      text = leadMatch[2].trim();
     }
   } else {
     // Also support trailing " x3" form
     const trailQty = text.match(/^(.+?)\s+[xX×]([0-9]{1,3})$/);
     if (trailQty) {
-      const parsedQty = Number.parseInt(trailQty[2], 10);
-      if (Number.isFinite(parsedQty) && parsedQty >= 1 && parsedQty <= 999) {
+      const parsedQty = decodeOcrQtyToken(trailQty[2]);
+      if (parsedQty !== null) {
         qty = parsedQty;
+        hasExplicitQty = true;
         text = trailQty[1].trim();
       }
     }
@@ -104,6 +158,7 @@ export function parseRewardLine(rawText: string): ParsedRewardLine | null {
   return {
     rawText,
     qty,
+    hasExplicitQty,
     name: level != null ? `${baseName} (Level ${level})` : baseName,
     level,
     isUnmarketableSkill: false,
@@ -148,6 +203,16 @@ export function matchExpeditionRows(
       ? findBestRecipe(parsed, row.detectedTileCount, dataset)
       : null;
 
+    // If OCR omitted the leading stack multiplier on a recipe that only exists with qty > 1
+    // (e.g. "Perfect Chaos Orb" where the sole recipe grants 3x), apply the recipe's qty.
+    let effectiveQty = parsed.qty;
+    if (!parsed.hasExplicitQty && recipeMatch && recipeMatch.recipe.qty > 1 && dataset) {
+      const sameNameRecipes = dataset.byNormName.get(recipeMatch.normName) ?? [];
+      if (sameNameRecipes.length === 1) {
+        effectiveQty = recipeMatch.recipe.qty;
+      }
+    }
+
     const canonicalName = recipeMatch ? recipeMatch.recipe.name : parsed.name;
     const isUnpriced =
       parsed.isUnmarketableSkill || isGenericUnpricedReward(canonicalName);
@@ -165,12 +230,14 @@ export function matchExpeditionRows(
 
     let totalDiv: number | null = null;
     let price: CurrencyValue | null = null;
+    let unitPrice: CurrencyValue | null = null;
     let formattedAmount = "—";
     let priceTier: MatchedExpeditionRow["priceTier"] = "unpriced";
 
     if (priceEntry && priceEntry.primaryValue > 0) {
-      totalDiv = priceEntry.primaryValue * parsed.qty;
+      totalDiv = priceEntry.primaryValue * effectiveQty;
       price = smartCurrencyValue(totalDiv, rates);
+      unitPrice = smartCurrencyValue(priceEntry.primaryValue, rates);
       formattedAmount = formatCompactAmount(price);
       if (price.currency === "div") {
         priceTier = "div";
@@ -188,26 +255,32 @@ export function matchExpeditionRows(
       dataset,
     );
 
+    const hasGreatRune = gildedRunes.some((r) => r.rating === "great");
+
+    // Prefer exact OCR-line centerY so cards never drift when row dividers are bright
     const centerY =
-      row.rowHeight > 0
-        ? row.rowTop + row.rowHeight * 0.5
-        : row.y + row.height * 0.5;
+      typeof row.centerY === "number" && row.centerY > 0
+        ? row.centerY
+        : row.y + row.height * 0.45;
 
     results.push({
-      id: `${i}:${canonicalName}:${parsed.qty}`,
+      id: `${i}:${canonicalName}:${effectiveQty}`,
       rawText: row.text,
       displayName: priceEntry ? priceEntry.name : canonicalName,
-      qty: parsed.qty,
+      qty: effectiveQty,
       centerY,
       rowTop: row.rowTop,
       rowHeight: row.rowHeight,
       totalDiv,
       price,
+      unitPrice,
       formattedAmount,
       isBest: false,
+      isRecommendedRune: hasGreatRune,
       priceTier,
       gildedRunes,
       matchedRecipeName: recipeMatch ? recipeMatch.recipe.name : null,
+      recipeRuneCount: recipeMatch ? recipeMatch.recipe.runes.length : 0,
     });
   }
 
@@ -228,6 +301,171 @@ export function matchExpeditionRows(
   return results;
 }
 
+/**
+ * Evaluates a Remnant's full reward list + gilded carry-over runes against the live
+ * Liquid Verisium reroll cost and PoE 2 Expedition chain meta to advise whether to
+ * Keep Best, Take a top carry-over rune (Opulent/Power/Bond/Time), or Reroll.
+ */
+export function computeRemnantAdvice(
+  rows: readonly MatchedExpeditionRow[],
+  priceIndex: readonly PriceIndexEntry[],
+  rates: ExchangeRates,
+  customThresholdChaos: number | null = null,
+): RemnantAdvice | null {
+  if (rows.length === 0) return null;
+
+  const chaosPerDiv = rates.chaos && rates.chaos > 0 ? rates.chaos : 25;
+  const liquidEntry = priceIndex.find(
+    (e) => e.normalizedName === "liquid verisium",
+  );
+  const rerollCostDiv =
+    liquidEntry && liquidEntry.primaryValue > 0
+      ? liquidEntry.primaryValue
+      : null;
+  const rerollCost =
+    rerollCostDiv != null ? smartCurrencyValue(rerollCostDiv, rates) : null;
+  const rerollCostFormatted = rerollCost
+    ? formatCompactAmount(rerollCost)
+    : null;
+
+  // Auto threshold: at least 2 Chaos and at least 1.5x live Liquid Verisium market cost
+  const autoThresholdChaos = Math.max(
+    2,
+    rerollCostDiv != null
+      ? Math.round(rerollCostDiv * chaosPerDiv * 1.5 * 10) / 10
+      : 2,
+  );
+  const thresholdChaos =
+    customThresholdChaos != null &&
+    Number.isFinite(customThresholdChaos) &&
+    customThresholdChaos > 0
+      ? customThresholdChaos
+      : autoThresholdChaos;
+  const thresholdDiv = thresholdChaos / chaosPerDiv;
+
+  // Find best immediate reward row
+  let bestRow: MatchedExpeditionRow | null = null;
+  for (const r of rows) {
+    if (r.totalDiv != null && r.totalDiv > (bestRow?.totalDiv ?? -1)) {
+      bestRow = r;
+    }
+  }
+  const bestDiv = bestRow?.totalDiv ?? 0;
+
+  // Find highest-priority gilded carry-over rune across all rows
+  let topGreatRune: RuneshapeMeta | null = null;
+  let topGreatRow: MatchedExpeditionRow | null = null;
+  let topGoodRune: RuneshapeMeta | null = null;
+
+  for (const r of rows) {
+    for (const rune of r.gildedRunes) {
+      if (rune.rating === "great") {
+        const prio = GREAT_RUNE_PRIORITY[rune.name] ?? 99;
+        const currPrio = topGreatRune
+          ? (GREAT_RUNE_PRIORITY[topGreatRune.name] ?? 99)
+          : 999;
+        if (prio < currPrio) {
+          topGreatRune = rune;
+          topGreatRow = r;
+        }
+      } else if (rune.rating === "good" && !topGoodRune) {
+        topGoodRune = rune;
+      }
+    }
+  }
+
+  const maxSlots = rows.reduce(
+    (mx, r) => Math.max(mx, r.recipeRuneCount),
+    0,
+  );
+  const thresholdLabel = `${Number(thresholdChaos.toFixed(1))} c`;
+
+  // 1. Reward exceeds keep threshold
+  if (bestRow && bestRow.price && bestDiv >= thresholdDiv) {
+    if (
+      topGreatRune &&
+      topGreatRow &&
+      topGreatRow !== bestRow &&
+      bestDiv < 0.95
+    ) {
+      return {
+        verdict: "take-reward-or-rune",
+        headline: `Keep or ★ ${topGreatRune.name}`,
+        reason: `Good reward · ★ ${topGreatRune.name} also propagates`,
+        topRune: topGreatRune,
+        bestPrice: bestRow.price,
+        bestFormatted: bestRow.formattedAmount,
+        rerollCost,
+        rerollCostFormatted,
+        thresholdChaos,
+        maxSlots,
+      };
+    }
+    return {
+      verdict: "keep-reward",
+      headline: "Keep Best",
+      reason: topGreatRune
+        ? `Valuable reward + ★ ${topGreatRune.name}`
+        : `Reward ≥ ${thresholdLabel}`,
+      topRune: topGreatRune,
+      bestPrice: bestRow.price,
+      bestFormatted: bestRow.formattedAmount,
+      rerollCost,
+      rerollCostFormatted,
+      thresholdChaos,
+      maxSlots,
+    };
+  }
+
+  // 2. Low immediate reward, but carries a top-tier propagation rune (Opulent / Power / Bond / Time)
+  if (topGreatRune) {
+    return {
+      verdict: "take-rune",
+      headline: `Take ★ ${topGreatRune.name}`,
+      reason: `Carries ${topGreatRune.effect} · reroll if already in chain`,
+      topRune: topGreatRune,
+      bestPrice: bestRow?.price ?? null,
+      bestFormatted: bestRow?.formattedAmount ?? null,
+      rerollCost,
+      rerollCostFormatted,
+      thresholdChaos,
+      maxSlots,
+    };
+  }
+
+  // 3. Low visible reward & no great rune — warn before blind-rerolling rare 7-10 slot remnants
+  if (maxSlots >= 7) {
+    return {
+      verdict: "caution-high-slot",
+      headline: `Check Scroll (${maxSlots}-Slot)`,
+      reason: `Low visible value, but Liquid Verisium randomizes ${maxSlots}-slot count`,
+      topRune: topGoodRune,
+      bestPrice: bestRow?.price ?? null,
+      bestFormatted: bestRow?.formattedAmount ?? null,
+      rerollCost,
+      rerollCostFormatted,
+      thresholdChaos,
+      maxSlots,
+    };
+  }
+
+  // 4. Low reward AND no great carry-over rune -> recommend Liquid Verisium reroll
+  return {
+    verdict: "reroll",
+    headline: "Reroll Remnant",
+    reason: topGoodRune
+      ? `Only ${topGoodRune.name} · best < ${thresholdLabel}`
+      : `No good rune · best < ${thresholdLabel}`,
+    topRune: topGoodRune,
+    bestPrice: bestRow?.price ?? null,
+    bestFormatted: bestRow?.formattedAmount ?? null,
+    rerollCost,
+    rerollCostFormatted,
+    thresholdChaos,
+    maxSlots,
+  };
+}
+
 function buildPriceLookup(
   priceIndex: readonly PriceIndexEntry[],
 ): Map<string, PriceIndexEntry> {
@@ -235,7 +473,6 @@ function buildPriceLookup(
   for (const entry of priceIndex) {
     const norm = normalizeLookupName(entry.name);
     const existing = map.get(norm);
-    // Prefer non-variant or higher-confidence entry
     if (!existing || (existing.variant && !entry.variant)) {
       map.set(norm, entry);
     }
@@ -283,7 +520,6 @@ function findBestRecipe(
     const dist = levenshtein(query, target);
     if (dist > maxDist) continue;
 
-    // Slight tie-break bonus for matching qty and visual rune tile count
     let score = dist * 10;
     if (candidate.recipe.qty !== parsed.qty) score += 2;
     if (
@@ -333,7 +569,7 @@ function findBestPrice(
   const candidates = [canonicalName];
   if (parsedName !== canonicalName) candidates.push(parsedName);
 
-  // 1. Try exact name first (preserving "(Level 20)" for Uncut Gems & Thaumaturgic Flux!)
+  // 1. Try exact name first (preserving "(Level 20)" for Uncut Gems & Thaumaturgic Flux)
   for (const name of candidates) {
     const hit = priceByNorm.get(normalizeLookupName(name));
     if (hit) return hit;
@@ -348,7 +584,7 @@ function findBestPrice(
     }
   }
 
-  // 3. Strict fuzzy fallback against live poe.ninja index (handles brand-new items not yet in static recipes)
+  // 3. Strict fuzzy fallback against live poe.ninja index
   const query = normalizeLookupName(parsedName);
   if (query.length < 5) return null;
   const maxDist = Math.min(3, Math.max(1, Math.floor(query.length * 0.16)));
@@ -376,14 +612,16 @@ function resolveGildedRunes(
 ): RuneshapeMeta[] {
   if (gildedIndices.length === 0) return [];
 
-  // Only map slot indices to named runes when the detected visual tile count matches
-  // the recipe length exactly; otherwise a missed leading plate would shift indices
-  // and misname a rune. Show an honest generic Gilded badge instead of guessing.
-  if (
+  const countMismatch =
     !recipeMatch ||
     !dataset ||
-    detectedTileCount !== recipeMatch.recipe.runes.length
-  ) {
+    (detectedTileCount > 0 &&
+      detectedTileCount !== recipeMatch.recipe.runes.length) ||
+    gildedIndices.some(
+      (idx) => idx < 0 || idx >= recipeMatch.recipe.runes.length,
+    );
+
+  if (countMismatch) {
     const label =
       gildedIndices.length > 1
         ? `Gilded ×${gildedIndices.length}`
@@ -402,7 +640,6 @@ function resolveGildedRunes(
   const out: RuneshapeMeta[] = [];
 
   for (const idx of gildedIndices) {
-    if (idx < 0 || idx >= recipeMatch.recipe.runes.length) continue;
     const runeName = recipeMatch.recipe.runes[idx];
     if (seen.has(runeName)) continue;
     seen.add(runeName);
@@ -419,13 +656,23 @@ function resolveGildedRunes(
     }
   }
 
-  // Sort notable runes first: great -> caution -> good -> neutral
+  // Sort notable runes first: great (Opulent -> Power -> Bond -> Time) -> caution -> good -> neutral
   const order: Record<RuneshapeMeta["rating"], number> = {
     great: 0,
     caution: 1,
     good: 2,
     neutral: 3,
   };
-  out.sort((a, b) => order[a.rating] - order[b.rating]);
+  out.sort((a, b) => {
+    const diff = order[a.rating] - order[b.rating];
+    if (diff !== 0) return diff;
+    if (a.rating === "great") {
+      return (
+        (GREAT_RUNE_PRIORITY[a.name] ?? 99) -
+        (GREAT_RUNE_PRIORITY[b.name] ?? 99)
+      );
+    }
+    return 0;
+  });
   return out;
 }

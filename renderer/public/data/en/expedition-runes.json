@@ -136,7 +136,7 @@
     "Rebirth": {
       "name": "Rebirth",
       "tier": "standard",
-      "rating": "neutral",
+      "rating": "good",
       "effect": "Chance to Rebirth on death"
     },
     "Sky": {
@@ -1424,7 +1424,6 @@
       "name": "Masterwork Rune",
       "qty": 1,
       "runes": [
-        "Masterwork",
         "Prismatic",
         "Wisdom",
         "Sky",
@@ -3006,7 +3005,6 @@
       "name": "Greater Charging Rune",
       "qty": 1,
       "runes": [
-        "Greater_Charging",
         "Protective",
         "Ward",
         "Fire"
@@ -3016,7 +3014,6 @@
       "name": "Greater Ward Rune",
       "qty": 1,
       "runes": [
-        "Greater_Ward",
         "Protective",
         "Ward",
         "Lightning"
@@ -3026,7 +3023,6 @@
       "name": "Greater Stone Rune",
       "qty": 1,
       "runes": [
-        "Greater_Stone",
         "Protective",
         "Tidal",
         "Celestial"
@@ -3036,7 +3032,6 @@
       "name": "Greater Robust Rune",
       "qty": 1,
       "runes": [
-        "Greater_Robust",
         "Rage",
         "Vision",
         "Rage"
@@ -3046,7 +3041,6 @@
       "name": "Greater Inspiration Rune",
       "qty": 1,
       "runes": [
-        "Greater_Inspiration",
         "Electrocuting",
         "Protective",
         "Rebirth"
@@ -3056,7 +3050,6 @@
       "name": "Greater Mind Rune",
       "qty": 1,
       "runes": [
-        "Greater_Mind",
         "Volcanic",
         "Fire",
         "Rebirth"
@@ -3066,7 +3059,6 @@
       "name": "Greater Storm Rune",
       "qty": 1,
       "runes": [
-        "Greater_Storm",
         "Tidal",
         "Cyclonic",
         "Vision"
@@ -3076,7 +3068,6 @@
       "name": "Greater Rebirth Rune",
       "qty": 1,
       "runes": [
-        "Greater_Rebirth",
         "Vision",
         "Protective",
         "Rebirth"
@@ -3086,7 +3077,6 @@
       "name": "Greater Body Rune",
       "qty": 1,
       "runes": [
-        "Greater_Body",
         "Protective",
         "Volcanic",
         "Stone"
@@ -3096,7 +3086,6 @@
       "name": "Greater Resolve Rune",
       "qty": 1,
       "runes": [
-        "Greater_Resolve",
         "Tidal",
         "Vision",
         "Earth"
@@ -3106,7 +3095,6 @@
       "name": "Greater Desert Rune",
       "qty": 1,
       "runes": [
-        "Greater_Desert",
         "Rage",
         "Cyclonic",
         "Earth"
@@ -3116,7 +3104,6 @@
       "name": "Greater Iron Rune",
       "qty": 1,
       "runes": [
-        "Greater_Iron",
         "Protective",
         "Cyclonic",
         "Celestial"
@@ -3126,7 +3113,6 @@
       "name": "Greater Adept Rune",
       "qty": 1,
       "runes": [
-        "Greater_Adept",
         "Moon",
         "Vision",
         "Lightning"
@@ -3136,7 +3122,6 @@
       "name": "Greater Glacial Rune",
       "qty": 1,
       "runes": [
-        "Greater_Glacial",
         "Moon",
         "Cyclonic",
         "Rage"
@@ -3146,7 +3131,6 @@
       "name": "Greater Vision Rune",
       "qty": 1,
       "runes": [
-        "Greater_Vision",
         "Vision",
         "Protective",
         "Cold"
@@ -3156,7 +3140,6 @@
       "name": "Charging Rune",
       "qty": 1,
       "runes": [
-        "Charging",
         "Sky",
         "Tidal",
         "Stone"
@@ -3254,7 +3237,6 @@
       "name": "Ward Rune",
       "qty": 1,
       "runes": [
-        "Ward",
         "Volcanic",
         "Fire"
       ]
@@ -3263,7 +3245,6 @@
       "name": "Stone Rune",
       "qty": 1,
       "runes": [
-        "Stone",
         "Protective",
         "Tidal"
       ]
@@ -3272,7 +3253,6 @@
       "name": "Robust Rune",
       "qty": 1,
       "runes": [
-        "Robust",
         "Rage",
         "Vision"
       ]
@@ -3281,7 +3261,6 @@
       "name": "Inspiration Rune",
       "qty": 1,
       "runes": [
-        "Inspiration",
         "Electrocuting",
         "Protective"
       ]
@@ -3290,7 +3269,6 @@
       "name": "Mind Rune",
       "qty": 1,
       "runes": [
-        "Mind",
         "Volcanic",
         "Fire"
       ]
@@ -3299,7 +3277,6 @@
       "name": "Storm Rune",
       "qty": 1,
       "runes": [
-        "Storm",
         "Tidal",
         "Cyclonic"
       ]
@@ -3308,7 +3285,6 @@
       "name": "Rebirth Rune",
       "qty": 1,
       "runes": [
-        "Rebirth",
         "Vision",
         "Protective"
       ]
@@ -3317,7 +3293,6 @@
       "name": "Body Rune",
       "qty": 1,
       "runes": [
-        "Body",
         "Protective",
         "Volcanic"
       ]
@@ -3326,7 +3301,6 @@
       "name": "Resolve Rune",
       "qty": 1,
       "runes": [
-        "Resolve",
         "Tidal",
         "Vision"
       ]
@@ -3335,7 +3309,6 @@
       "name": "Desert Rune",
       "qty": 1,
       "runes": [
-        "Desert",
         "Rage",
         "Cyclonic"
       ]
@@ -3344,7 +3317,6 @@
       "name": "Iron Rune",
       "qty": 1,
       "runes": [
-        "Iron",
         "Protective",
         "Cyclonic"
       ]
@@ -3353,7 +3325,6 @@
       "name": "Adept Rune",
       "qty": 1,
       "runes": [
-        "Adept",
         "Moon",
         "Vision"
       ]
@@ -3362,7 +3333,6 @@
       "name": "Glacial Rune",
       "qty": 1,
       "runes": [
-        "Glacial",
         "Moon",
         "Cyclonic"
       ]
@@ -3372,7 +3342,6 @@
       "qty": 1,
       "runes": [
         "Vision",
-        "Vision",
         "Protective"
       ]
     },
@@ -3380,7 +3349,6 @@
       "name": "Lesser Charging Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Charging",
         "Cyclonic",
         "Tidal"
       ]
@@ -3389,7 +3357,6 @@
       "name": "Lesser Ward Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Ward",
         "Arcane",
         "Moon"
       ]
@@ -3398,7 +3365,6 @@
       "name": "Lesser Mind Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Mind",
         "Arcane",
         "Electrocuting"
       ]
@@ -3407,7 +3373,6 @@
       "name": "Lesser Body Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Body",
         "Stone",
         "Electrocuting"
       ]
@@ -3416,7 +3381,6 @@
       "name": "Lesser Stone Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Stone",
         "Stone",
         "Cold"
       ]
@@ -3425,7 +3389,6 @@
       "name": "Lesser Robust Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Robust",
         "Fire",
         "Tempest"
       ]
@@ -3434,7 +3397,6 @@
       "name": "Lesser Inspiration Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Inspiration",
         "Rebirth",
         "Cold"
       ]
@@ -3443,7 +3405,6 @@
       "name": "Lesser Storm Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Storm",
         "Lightning",
         "Momentum"
       ]
@@ -3452,7 +3413,6 @@
       "name": "Lesser Rebirth Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Rebirth",
         "Rebirth",
         "Moon"
       ]
@@ -3461,7 +3421,6 @@
       "name": "Lesser Resolve Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Resolve",
         "Lightning",
         "Tempest"
       ]
@@ -3470,7 +3429,6 @@
       "name": "Lesser Desert Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Desert",
         "Fire",
         "Momentum"
       ]
@@ -3479,7 +3437,6 @@
       "name": "Lesser Iron Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Iron",
         "Stone",
         "Momentum"
       ]
@@ -3488,7 +3445,6 @@
       "name": "Lesser Adept Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Adept",
         "Cold",
         "Tempest"
       ]
@@ -3497,7 +3453,6 @@
       "name": "Lesser Glacial Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Glacial",
         "Cold",
         "Momentum"
       ]
@@ -3506,7 +3461,6 @@
       "name": "Lesser Vision Rune",
       "qty": 1,
       "runes": [
-        "Lesser_Vision",
         "Rebirth",
         "Electrocuting"
       ]

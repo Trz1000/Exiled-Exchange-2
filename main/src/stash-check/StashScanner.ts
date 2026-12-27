@@ -11,16 +11,20 @@ import type { ServerEvents } from "../server";
 import type { GameWindow } from "../windowing/GameWindow";
 import type { OverlayWindow } from "../windowing/OverlayWindow";
 import {
-  computeStashGridRect,
+  autoAlignStashGridRect,
   detectOccupiedCells,
   detectStashGridSize,
+  hasHoverTooltip,
   rectToNormalizedRegion,
 } from "./stash-grid-detector";
 import { WinCursorWorker, type CursorPoint } from "./WinCursorWorker";
 
-const DEFAULT_HOVER_DELAY_MS = 38;
+const DEFAULT_HOVER_DELAY_MS = 45;
 const MIN_HOVER_DELAY_MS = 18;
 const MAX_HOVER_DELAY_MS = 200;
+const TOOLTIP_RETRY_DELAY_MS = 30;
+const BASELINE_SETTLE_MS = 55;
+const MAX_CONSECUTIVE_EMPTY_COPIES = 2;
 const CLIPBOARD_POLL_MS = 16;
 const CLIPBOARD_POLL_LIMIT_MS = 120;
 const MOUSE_YANK_THRESHOLD_PX = 90;
@@ -85,23 +89,16 @@ const MIN_ITEM_FOOTPRINTS: Record<string, [number, number]> = {
   "Mana Flasks": [1, 2],
 };
 
-const SINGLE_CELL_CLASSES = new Set([
-  "Rings",
-  "Amulets",
-  "Jewels",
-  "Charms",
-  "Waystones",
-  "Tablets",
-  "Stackable Currency",
-  "Currency",
-  "Skill Gems",
-  "Support Gems",
-  "Uncut Skill Gems",
-  "Uncut Spirit Gems",
-  "Uncut Support Gems",
-  "Omens",
-  "Soul Cores",
-]);
+/**
+ * Variable-size multi-cell classes whose guaranteed minimum footprint in `MIN_ITEM_FOOTPRINTS`
+ * is smaller than their possible max footprint. Only these classes check duplicate clipboard
+ * text inside their max footprint rectangle so adjacent identical 1x1 items are never dropped.
+ */
+const VARIABLE_MULTICELL_MAX: Record<string, [number, number]> = {
+  Wands: [2, 3],
+  Shields: [2, 4],
+  Relics: [4, 4],
+};
 
 export class StashScanner {
   private readonly cursor: WinCursorWorker;
@@ -233,8 +230,33 @@ export class StashScanner {
         return;
       }
 
-      const fullBgra = this.poeWindow.screenshot();
-      if (!fullBgra || fullBgra.length < bounds.width * bounds.height * 4) {
+      // Save cursor & move to neutral left margin so any pre-existing tooltip closes before baseline capture
+      savedCursor = await this.cursor.getPos();
+      savedClipboard = clipboard.readText();
+      hasSavedClipboard = true;
+
+      uIOhook.on("keydown", onKeydown);
+      this.poeWindow.on("active-change", onActiveChange);
+
+      const neutralX = bounds.x + 6;
+      const neutralY = bounds.y + Math.round(bounds.height * 0.5);
+      await this.cursor.setPos(neutralX, neutralY);
+      await sleep(BASELINE_SETTLE_MS);
+
+      if (this.cancelRequested || !this.poeWindow.isActive) {
+        this.emitResult({
+          cancelled: true,
+          gridSize: 12,
+          region: normalizedRegion,
+          items: [],
+          elapsedMs: Date.now() - t0,
+          error: cancelReason ?? "Snapshot cancelled",
+        });
+        return;
+      }
+
+      const baselineBgra = this.poeWindow.screenshot();
+      if (!baselineBgra || baselineBgra.length < bounds.width * bounds.height * 4) {
         this.emitResult({
           cancelled: true,
           gridSize: 12,
@@ -246,7 +268,8 @@ export class StashScanner {
         return;
       }
 
-      const rect = computeStashGridRect(
+      const rect = autoAlignStashGridRect(
+        baselineBgra,
         bounds.width,
         bounds.height,
         this.config.customRegion,
@@ -257,14 +280,14 @@ export class StashScanner {
         bounds.height,
       );
       gridSize = detectStashGridSize(
-        fullBgra,
+        baselineBgra,
         bounds.width,
         bounds.height,
         rect,
         this.config.gridMode,
       );
       const occupied = detectOccupiedCells(
-        fullBgra,
+        baselineBgra,
         bounds.width,
         bounds.height,
         rect,
@@ -289,18 +312,12 @@ export class StashScanner {
         return;
       }
 
-      savedCursor = await this.cursor.getPos();
-      savedClipboard = clipboard.readText();
-      hasSavedClipboard = true;
-
-      uIOhook.on("keydown", onKeydown);
-      this.poeWindow.on("active-change", onActiveChange);
-
       const cellW = rect.width / gridSize;
       const cellH = rect.height / gridSize;
       const visited = new Set<string>();
       const seenMultiCell = new Map<string, { col: number; row: number }>();
-      let lastExpectedCursor: CursorPoint | null = null;
+      let lastExpectedCursor: CursorPoint | null = { x: neutralX, y: neutralY };
+      let consecutiveEmptyCopies = 0;
       let scanned = 0;
 
       for (const cell of occupied) {
@@ -329,8 +346,17 @@ export class StashScanner {
           }
         }
 
-        const targetX = Math.round(bounds.x + rect.x + (cell.col + 0.5) * cellW);
-        const targetY = Math.round(bounds.y + rect.y + (cell.row + 0.5) * cellH);
+        const relX = Math.round(rect.x + (cell.col + 0.5) * cellW);
+        const relY = Math.round(rect.y + (cell.row + 0.5) * cellH);
+        const targetX = bounds.x + relX;
+        const targetY = bounds.y + relY;
+        const cellRect = {
+          x: Math.floor(rect.x + cell.col * cellW),
+          y: Math.floor(rect.y + cell.row * cellH),
+          width: Math.ceil(cellW),
+          height: Math.ceil(cellH),
+        };
+
         await this.cursor.setPos(targetX, targetY);
         lastExpectedCursor = { x: targetX, y: targetY };
 
@@ -342,23 +368,71 @@ export class StashScanner {
           break;
         }
 
+        // Verify a hover tooltip actually appeared before sending Ctrl+C
+        let hoverFrame = this.poeWindow.screenshot();
+        let tooltipVisible =
+          hoverFrame != null &&
+          hasHoverTooltip(
+            baselineBgra,
+            hoverFrame,
+            bounds.width,
+            bounds.height,
+            cellRect,
+            { x: relX, y: relY },
+          );
+
+        if (!tooltipVisible) {
+          await sleep(TOOLTIP_RETRY_DELAY_MS);
+          if (this.cancelRequested || !this.poeWindow.isActive) {
+            this.cancelRequested = true;
+            cancelReason ??= "Snapshot cancelled";
+            break;
+          }
+          hoverFrame = this.poeWindow.screenshot();
+          tooltipVisible =
+            hoverFrame != null &&
+            hasHoverTooltip(
+              baselineBgra,
+              hoverFrame,
+              bounds.width,
+              bounds.height,
+              cellRect,
+              { x: relX, y: relY },
+            );
+        }
+
+        if (!tooltipVisible) {
+          visited.add(key);
+          scanned++;
+          this.emitProgress({
+            phase: "scanning",
+            scanned,
+            total: occupied.length,
+            found: items.length,
+          });
+          continue;
+        }
+
         clipboard.writeText("");
-        await pressCtrlC();
+        await this.cursor.copyItem();
         const text = await pollClipboardForItem();
         visited.add(key);
         scanned++;
 
         if (text) {
+          consecutiveEmptyCopies = 0;
           const itemClass = extractItemClass(text);
-          const isGuaranteedSingle = itemClass != null && SINGLE_CELL_CLASSES.has(itemClass);
 
           let isDuplicate = false;
-          if (!isGuaranteedSingle) {
+          if (itemClass && itemClass in VARIABLE_MULTICELL_MAX) {
+            const [maxW, maxH] = VARIABLE_MULTICELL_MAX[itemClass];
             const prev = seenMultiCell.get(text);
             if (
               prev &&
-              Math.abs(prev.col - cell.col) <= 3 &&
-              Math.abs(prev.row - cell.row) <= 4
+              cell.col >= prev.col &&
+              cell.col < prev.col + maxW &&
+              cell.row >= prev.row &&
+              cell.row < prev.row + maxH
             ) {
               isDuplicate = true;
             } else {
@@ -383,6 +457,14 @@ export class StashScanner {
                 }
               }
             }
+          }
+        } else {
+          consecutiveEmptyCopies++;
+          if (consecutiveEmptyCopies >= MAX_CONSECUTIVE_EMPTY_COPIES) {
+            this.cancelRequested = true;
+            cancelReason =
+              "Snapshot aborted: Ctrl+C did not copy hovered item text (check PoE 2 focus/keybinds)";
+            break;
           }
         }
 
@@ -417,7 +499,7 @@ export class StashScanner {
       uIOhook.off("keydown", onKeydown);
       this.poeWindow.off("active-change", onActiveChange);
       try {
-        uIOhook.keyToggle(UiohookKey.Ctrl, "up");
+        await this.cursor.releaseModifiers();
       } catch {
         // ignore
       }
@@ -452,17 +534,6 @@ export class StashScanner {
       name: "MAIN->OVERLAY::stash-snapshot-result",
       payload: result,
     });
-  }
-}
-
-async function pressCtrlC(): Promise<void> {
-  uIOhook.keyToggle(UiohookKey.Ctrl, "down");
-  uIOhook.keyTap(UiohookKey.C);
-  await sleep(8);
-  try {
-    uIOhook.keyToggle(UiohookKey.Ctrl, "up");
-  } catch {
-    // ignore
   }
 }
 

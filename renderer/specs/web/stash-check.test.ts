@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { init } from "@/assets/data";
-import { parseClipboard } from "@/parser";
+import { ItemCategory, ItemRarity, parseClipboard } from "@/parser";
+import { createVirtualItem } from "@/parser/ParsedItem";
 import { createTradeRequest } from "@/web/price-check/trade/pathofexile-trade";
 import { buildSmartStashPlan } from "@/web/stash-check/smart-filter";
 import {
@@ -11,9 +12,11 @@ import {
 import type * as ConfigModule from "@/web/Config";
 import { setupTests } from "@specs/vitest.setup";
 import {
+  autoAlignStashGridRect,
   computeStashGridRect,
   detectOccupiedCells,
   detectStashGridSize,
+  hasHoverTooltip,
 } from "../../../main/src/stash-check/stash-grid-detector";
 
 vi.mock("@/web/overlay/widget-registry.js", () => ({
@@ -314,6 +317,132 @@ Item Level: 82
     expect(aActive.some((f) => f.statRef === "#% total Elemental Resistance")).toBe(true);
     expect(aActive.some((f) => f.statRef === "#% total to Chaos Resistance")).toBe(true);
   });
+
+  it("includes Desecrated Rarity alongside ES, MS, and Attributes on Mind Track Sekhema Sandals", () => {
+    const boots = parseItem(`Item Class: Boots
+Rarity: Rare
+Mind Track
+Sekhema Sandals
+--------
+Quality: +20% (augmented)
+Energy Shield: 304 (augmented)
+--------
+Requires: Level 80, 108 Int
+--------
+Sockets: S 
+--------
+Item Level: 81
+--------
+18% increased Armour, Evasion and Energy Shield (rune)
+--------
+{ Prefix Modifier "Unassailable" (Tier: 1) — Energy Shield }
+97(92-100)% increased Energy Shield
+{ Prefix Modifier "Cheetah's" (Tier: 2) — Speed }
+30% increased Movement Speed
+{ Prefix Modifier "Glowing" (Tier: 4) — Energy Shield }
++35(31-35) to maximum Energy Shield
+{ Fractured Suffix Modifier "of Blood" (Tier: 1) — Elemental, Cold, Ailment }
+Cannot be Frozen — Unscalable Value
+{ Suffix Modifier "of the Virtuoso" (Tier: 1) — Attribute }
++33(31-33) to Intelligence
+{ Desecrated Suffix Modifier "of Archaeology" (Tier: 1) }
+16(15-18)% increased Rarity of Items found
+--------
+Fractured Item
+--------
+Note: ~b/o 8 divine
+`);
+
+    const plan = buildSmartStashPlan(boots, BASE_OPTS);
+    expect(plan.kind).toBe("trade-search");
+    const active = plan.stats!.filter((f) => !f.disabled);
+    expect(active.some((f) => f.tradeId[0] === "item.energy_shield")).toBe(true);
+    expect(active.some((f) => f.statRef === "#% increased Movement Speed")).toBe(true);
+    expect(active.some((f) => f.statRef === "+# total to Attributes")).toBe(true);
+    expect(
+      active.some((f) => f.statRef === "#% increased Rarity of Items found"),
+    ).toBe(true);
+    expect(plan.keptStatLabels.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("supports AssassinCoin, high-tier Djinn Barya, and skips Jewels", () => {
+    // 1. AssassinCoin (Prospero's Coin) with no stats -> instant poe.ninja lookup
+    const coinItem = createVirtualItem({
+      category: ItemCategory.AssassinCoin,
+      rarity: ItemRarity.Normal,
+      info: {
+        name: "Prospero's Coin",
+        refName: "Prospero's Coin",
+        namespace: "ITEM",
+        icon: "",
+        tags: [],
+        craftable: { category: ItemCategory.AssassinCoin },
+      },
+    });
+    const coinNinja = buildSmartStashPlan(coinItem, {
+      ...BASE_OPTS,
+      findPrice: () => ({ primaryValue: 0.4 }), // 10c
+    });
+    expect(coinNinja.kind).toBe("instant-price");
+    expect(coinNinja.instantChaosPrice).toBeCloseTo(10, 5);
+
+    const coinTrade = buildSmartStashPlan(coinItem, {
+      ...BASE_OPTS,
+      findPrice: () => null,
+    });
+    expect(coinTrade.kind).toBe("trade-search");
+
+    // 2. High-tier 4-point Djinn Barya -> trade-search; low-tier 2-point -> skip
+    const highBarya = parseItem(`Item Class: Trial Coins
+Rarity: Currency
+Djinn Barya
+--------
+Area Level: 80
+Number of Trials: 4
+`);
+    expect(buildSmartStashPlan(highBarya, BASE_OPTS).kind).toBe("trade-search");
+
+    const lowBarya = parseItem(`Item Class: Trial Coins
+Rarity: Currency
+Djinn Barya
+--------
+Area Level: 50
+Number of Trials: 2
+`);
+    expect(buildSmartStashPlan(lowBarya, BASE_OPTS).kind).toBe("skip");
+
+    // 3. Magic & Rare Jewels -> skipped (disabled for now)
+    const magicJewel = parseItem(`Item Class: Jewels
+Rarity: Magic
+Ruby Jewel
+--------
+Item Level: 75
+--------
+{ Prefix Modifier "Glowing" (Tier: 1) }
+14(10-15)% increased maximum Energy Shield
+{ Suffix Modifier "of Destruction" (Tier: 1) }
+24(15-25)% increased Critical Damage Bonus
+`);
+    const magicJewelPlan = buildSmartStashPlan(magicJewel, BASE_OPTS);
+    expect(magicJewelPlan.kind).toBe("skip");
+    expect(magicJewelPlan.reason).toBe("Jewels disabled");
+
+    const rareJewel = createVirtualItem({
+      category: ItemCategory.Jewel,
+      rarity: ItemRarity.Rare,
+      info: {
+        name: "Ruby",
+        refName: "Ruby",
+        namespace: "ITEM",
+        icon: "",
+        tags: [],
+        craftable: { category: ItemCategory.Jewel },
+      },
+    });
+    const rareJewelPlan = buildSmartStashPlan(rareJewel, BASE_OPTS);
+    expect(rareJewelPlan.kind).toBe("skip");
+    expect(rareJewelPlan.reason).toBe("Jewels disabled");
+  });
 });
 
 describe("stash pricing valuation & rate-limit headroom", () => {
@@ -399,6 +528,193 @@ describe("stash grid detector", () => {
     expect(rUltra.width).toBe(rUltra.height);
   });
 
+  it("reports 0 occupied cells on bright/HDR empty grids (luma ~46) and all cells on a 100%-full grid", () => {
+    const size = 240;
+    const rect = { x: 0, y: 0, width: size, height: size };
+
+    // Bright HDR empty stash background (RGB ~46,44,49) with subtle grain
+    const brightEmpty = Buffer.alloc(size * size * 4);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const noise = ((x * 17 + y * 31) % 7) - 3;
+        const off = (y * size + x) * 4;
+        brightEmpty[off] = 49 + noise;
+        brightEmpty[off + 1] = 44 + noise;
+        brightEmpty[off + 2] = 46 + noise;
+        brightEmpty[off + 3] = 255;
+      }
+    }
+    expect(detectOccupiedCells(brightEmpty, size, size, rect, 12)).toEqual([]);
+
+    // 100%-full grid where every cell contains a high-contrast item icon
+    const fullGrid = Buffer.alloc(size * size * 4);
+    const cell = size / 12;
+    for (let row = 0; row < 12; row++) {
+      for (let col = 0; col < 12; col++) {
+        for (let y = row * cell; y < (row + 1) * cell; y++) {
+          for (let x = col * cell; x < (col + 1) * cell; x++) {
+            const off = (y * size + x) * 4;
+            const lx = x - col * cell;
+            const ly = y - row * cell;
+            const isIcon = lx >= 6 && lx <= 14 && ly >= 6 && ly <= 14;
+            fullGrid[off] = isIcon ? 40 : 12;
+            fullGrid[off + 1] = isIcon ? 150 : 12;
+            fullGrid[off + 2] = isIcon ? 210 : 14;
+            fullGrid[off + 3] = 255;
+          }
+        }
+      }
+    }
+    expect(detectOccupiedCells(fullGrid, size, size, rect, 12)).toHaveLength(144);
+  });
+
+  it("auto-aligns to a folder-shifted 12x12 stash grid and falls back cleanly on blank frames", () => {
+    const W = 1280;
+    const H = 720;
+    const trueS = Math.round(0.56 * H); // 403
+    const trueX = Math.round(0.025 * H); // 18
+    const trueY = Math.round(0.165 * H); // 119 (shifted down for folder tab)
+
+    const buf = Buffer.alloc(W * H * 4);
+    for (let i = 0; i < W * H; i++) {
+      buf[i * 4] = 16;
+      buf[i * 4 + 1] = 15;
+      buf[i * 4 + 2] = 15;
+      buf[i * 4 + 3] = 255;
+    }
+    for (let k = 0; k <= 12; k++) {
+      const gx = Math.round(trueX + (k * trueS) / 12);
+      const gy = Math.round(trueY + (k * trueS) / 12);
+      for (let t = trueY; t <= trueY + trueS; t++) {
+        const off = (t * W + gx) * 4;
+        buf[off] = buf[off + 1] = buf[off + 2] = 110;
+      }
+      for (let t = trueX; t <= trueX + trueS; t++) {
+        const off = (gy * W + t) * 4;
+        buf[off] = buf[off + 1] = buf[off + 2] = 110;
+      }
+    }
+
+    const aligned = autoAlignStashGridRect(buf, W, H, null);
+    expect(Math.abs(aligned.x - trueX)).toBeLessThanOrEqual(3);
+    expect(Math.abs(aligned.y - trueY)).toBeLessThanOrEqual(3);
+    expect(Math.abs(aligned.width - trueS)).toBeLessThanOrEqual(4);
+
+    // Flat blank frame falls back to computeStashGridRect
+    const blank = Buffer.alloc(W * H * 4, 20);
+    expect(autoAlignStashGridRect(blank, W, H, null)).toEqual(
+      computeStashGridRect(W, H, null),
+    );
+  });
+
+  it("detects hover tooltips inside the sidebar and right of col 11 on bright and dark backgrounds", () => {
+    const W = 1280;
+    const H = 720;
+    const fillRect = (
+      buf: Buffer,
+      x0: number,
+      y0: number,
+      x1: number,
+      y1: number,
+      r: number,
+      g: number,
+      b: number,
+    ) => {
+      for (let y = Math.max(0, y0); y < Math.min(H, y1); y++) {
+        for (let x = Math.max(0, x0); x < Math.min(W, x1); x++) {
+          const off = (y * W + x) * 4;
+          buf[off] = b;
+          buf[off + 1] = g;
+          buf[off + 2] = r;
+          buf[off + 3] = 255;
+        }
+      }
+    };
+
+    // Negative: only pixels inside the 52x52 cursor exclusion box changed
+    const baseDark = Buffer.alloc(W * H * 4);
+    fillRect(baseDark, 0, 0, W, H, 18, 18, 20);
+    const cursorOnly = Buffer.from(baseDark);
+    fillRect(cursorOnly, 180, 180, 210, 210, 240, 240, 240);
+    expect(
+      hasHoverTooltip(
+        baseDark,
+        cursorOnly,
+        W,
+        H,
+        { x: 180, y: 180, width: 32, height: 32 },
+        { x: 196, y: 196 },
+      ),
+    ).toBe(false);
+
+    // Positive 1: tooltip inside left stash sidebar
+    const hoverSidebar = Buffer.from(baseDark);
+    fillRect(hoverSidebar, 240, 160, 380, 280, 200, 180, 120);
+    expect(
+      hasHoverTooltip(
+        baseDark,
+        hoverSidebar,
+        W,
+        H,
+        { x: 180, y: 180, width: 32, height: 32 },
+        { x: 196, y: 196 },
+      ),
+    ).toBe(true);
+
+    // Positive 2: col-11 tooltip extending right over a BRIGHT hideout
+    const col11Cell = { x: Math.round(0.56 * H), y: 180, width: 35, height: 35 };
+    const brightWorld = Buffer.alloc(W * H * 4);
+    fillRect(brightWorld, 0, 0, W, H, 150, 140, 120);
+    const brightWithTooltip = Buffer.from(brightWorld);
+    // Dark tooltip backdrop covering right-of-cell zone
+    fillRect(
+      brightWithTooltip,
+      col11Cell.x + col11Cell.width + 6,
+      col11Cell.y - 40,
+      col11Cell.x + col11Cell.width + 180,
+      col11Cell.y + 120,
+      12,
+      12,
+      14,
+    );
+    expect(
+      hasHoverTooltip(
+        brightWorld,
+        brightWithTooltip,
+        W,
+        H,
+        col11Cell,
+        { x: col11Cell.x + 17, y: col11Cell.y + 17 },
+      ),
+    ).toBe(true);
+
+    // Positive 3: col-11 tooltip extending right over a DARK hideout (bright text lines)
+    const darkWithTooltip = Buffer.from(baseDark);
+    const tx0 = col11Cell.x + col11Cell.width + 10;
+    for (let line = 0; line < 6; line++) {
+      fillRect(
+        darkWithTooltip,
+        tx0,
+        col11Cell.y + line * 16,
+        tx0 + 140,
+        col11Cell.y + line * 16 + 8,
+        220,
+        200,
+        140,
+      );
+    }
+    expect(
+      hasHoverTooltip(
+        baseDark,
+        darkWithTooltip,
+        W,
+        H,
+        col11Cell,
+        { x: col11Cell.x + 17, y: col11Cell.y + 17 },
+      ),
+    ).toBe(true);
+  });
+
   it("migrates forkConfigVersion 2 -> 3 and strips transient stash calibration flags", async () => {
     const actualConfig =
       await vi.importActual<typeof ConfigModule>("@/web/Config");
@@ -409,13 +725,40 @@ describe("stash grid detector", () => {
     );
 
     const upgraded = actualConfig.__testExports.upgradeConfig(legacy);
-    expect(upgraded.forkConfigVersion).toBe(3);
+    expect(upgraded.forkConfigVersion).toBe(4);
     const widget = upgraded.widgets.find(
       (w) => w.wmType === "stash-price-check",
-    ) as { minPriceThresholdChaos?: number; paceSeconds?: number; wmFlags: string[]; wmWants: string } | undefined;
+    ) as
+      | {
+          minPriceThresholdChaos?: number;
+          paceSeconds?: number;
+          showBelowThreshold?: boolean;
+          hoverDelayMs?: number;
+          wmFlags: string[];
+          wmWants: string;
+        }
+      | undefined;
     expect(widget).toBeDefined();
     expect(widget?.minPriceThresholdChaos).toBe(5);
     expect(widget?.paceSeconds).toBe(14);
+    expect(widget?.showBelowThreshold).toBe(true);
+    expect(widget?.hoverDelayMs).toBe(45);
+
+    // Also verify v3 -> v4 migration upgrades existing hoverDelayMs=38 and showBelowThreshold=false
+    const v3 = actualConfig.defaultConfig();
+    v3.forkConfigVersion = 3;
+    const v3Widget = v3.widgets.find(
+      (w) => w.wmType === "stash-price-check",
+    ) as unknown as { showBelowThreshold: boolean; hoverDelayMs: number };
+    v3Widget.showBelowThreshold = false;
+    v3Widget.hoverDelayMs = 38;
+    const migratedV4 = actualConfig.__testExports.upgradeConfig(v3);
+    expect(migratedV4.forkConfigVersion).toBe(4);
+    const migratedWidget = migratedV4.widgets.find(
+      (w) => w.wmType === "stash-price-check",
+    ) as unknown as { showBelowThreshold: boolean; hoverDelayMs: number };
+    expect(migratedWidget.showBelowThreshold).toBe(true);
+    expect(migratedWidget.hoverDelayMs).toBe(45);
 
     widget!.wmFlags.push("stash-check::calibrating");
     widget!.wmWants = "show";

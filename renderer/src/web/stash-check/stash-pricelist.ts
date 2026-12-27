@@ -52,6 +52,7 @@ export interface StashEvaluatedItem {
   isSpecialBase: boolean;
   openMods: number;
   keptStatCount: number;
+  keptStatLabels: string[];
   error?: string;
   plan?: SmartStashPlan;
 }
@@ -232,7 +233,10 @@ export const useStashPriceCheck = createGlobalState(() => {
     ).length;
   });
   const baseCount = computed(
-    () => items.value.filter((it) => it.isRareBase).length,
+    () => items.value.filter((it) => it.status === "base").length,
+  );
+  const checkingName = computed(
+    () => items.value.find((it) => it.status === "checking")?.name ?? null,
   );
   const noMatchCount = computed(
     () => items.value.filter((it) => it.status === "no-match").length,
@@ -321,6 +325,7 @@ export const useStashPriceCheck = createGlobalState(() => {
           isSpecialBase: false,
           openMods: 0,
           keptStatCount: 0,
+          keptStatLabels: [],
         });
         continue;
       }
@@ -349,6 +354,7 @@ export const useStashPriceCheck = createGlobalState(() => {
         isSpecialBase: plan.isSpecialBase,
         openMods: plan.openMods,
         keptStatCount: plan.keptStatCount,
+        keptStatLabels: plan.keptStatLabels,
         plan,
       };
 
@@ -378,20 +384,32 @@ export const useStashPriceCheck = createGlobalState(() => {
 
     items.value = evaluated;
     const queued = evaluated.filter((e) => e.status === "queued").length;
+    const instant = evaluated.filter(
+      (e) => e.status === "priced" || e.status === "base",
+    ).length;
+    const trimmed = evaluated.filter((e) => e.status === "trimmed").length;
+    const skipped = evaluated.filter((e) => e.status === "skipped").length;
     hadQueuedInRun = queued > 0;
 
     if (queued === 0) {
       isProcessing.value = false;
       pausedReason.value = null;
       if (cfg?.showCompletionToast !== false) {
+        const parts = [`${hitCount.value} hits`, `${baseCount.value} bases`];
+        if (trimmed > 0) parts.push(`${trimmed} low-roll`);
+        if (skipped > 0) parts.push(`${skipped} skipped`);
         showToast(
-          `Stash scan complete: ${hitCount.value} hits, ${baseCount.value} bases`,
+          `Scan complete (${evaluated.length} items): ${parts.join(" · ")}`,
         );
       }
     } else {
+      const parts = [`${queued} queued`];
+      if (instant > 0) parts.push(`${instant} instant`);
+      if (trimmed > 0) parts.push(`${trimmed} low-roll`);
+      if (skipped > 0) parts.push(`${skipped} skipped`);
       showToast(
-        `Snapshotted ${evaluated.length} items (${queued} queued for slow check)`,
-        4500,
+        `Snapshotted ${evaluated.length} items: ${parts.join(" · ")}`,
+        5000,
       );
       startLoop(generation).catch(() => {});
     }
@@ -409,8 +427,15 @@ export const useStashPriceCheck = createGlobalState(() => {
         if (nextIdx === -1) {
           pausedReason.value = null;
           if (hadQueuedInRun && getWidget()?.showCompletionToast !== false) {
+            const parts = [
+              `${hitCount.value} hits`,
+              `${baseCount.value} bases`,
+            ];
+            if (noMatchCount.value > 0) {
+              parts.push(`${noMatchCount.value} no-match`);
+            }
             showToast(
-              `Stash pricing done: ${hitCount.value} hits, ${baseCount.value} bases`,
+              `Stash pricing done (${totalCount.value} items): ${parts.join(" · ")}`,
             );
           }
           hadQueuedInRun = false;
@@ -585,6 +610,7 @@ export const useStashPriceCheck = createGlobalState(() => {
     queuedCount,
     hitCount,
     baseCount,
+    checkingName,
     noMatchCount,
     trimmedCount,
     skippedCount,

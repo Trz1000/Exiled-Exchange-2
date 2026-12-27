@@ -24,11 +24,11 @@ export function createDefaultStashCheckWidget(): StashPriceCheckWidget {
     minPriceThresholdChaos: 5,
     gridMode: "auto",
     paceSeconds: 14,
-    showBelowThreshold: false,
+    showBelowThreshold: true,
     showCompletionToast: true,
     snapshotKey: null,
     toggleOverlayKey: null,
-    hoverDelayMs: 38,
+    hoverDelayMs: 45,
     customRegion: null,
   };
 }

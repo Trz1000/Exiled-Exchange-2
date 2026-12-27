@@ -79,6 +79,10 @@
             "
             @click="stash.toggleOverlay()"
           >
+            <i
+              v-if="stash.isProcessing.value"
+              class="fas fa-circle-notch fa-spin mr-1 text-blue-300"
+            />
             {{
               stash.overlayApplied.value
                 ? t("stash_check.hide_overlay_btn")
@@ -98,6 +102,16 @@
           >
             <i class="fas fa-times" />
           </button>
+        </div>
+        <div
+          v-if="stash.isProcessing.value"
+          class="truncate px-0.5 text-xs text-blue-200"
+        >
+          {{
+            stash.checkingName.value
+              ? `Checking ${stash.checkingName.value}…`
+              : stash.pausedReason.value || "Working…"
+          }}
         </div>
         <textarea
           class="block resize-none rounded bg-gray-700 px-2 py-1.5"

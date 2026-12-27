@@ -14,8 +14,14 @@ import {
 } from "@/parser/meta";
 import { EXPLICIT_MOD_TYPES } from "@/parser/modifiers";
 import type { ExchangeRates } from "@/web/background/Prices";
-import { createFilters } from "@/web/price-check/filters/create-item-filters";
-import { initUiModFilters } from "@/web/price-check/filters/create-stat-filters";
+import {
+  ascendancyPointsByAreaLevel,
+  createFilters,
+} from "@/web/price-check/filters/create-item-filters";
+import {
+  createExactStatFilters,
+  initUiModFilters,
+} from "@/web/price-check/filters/create-stat-filters";
 import {
   FilterTag,
   ItemHasEmptyModifier,
@@ -46,6 +52,7 @@ export interface SmartStashPlan {
   isSpecialBase: boolean;
   openMods: number;
   keptStatCount: number;
+  keptStatLabels: string[];
   instantChaosPrice?: number;
   filters?: ItemFilters;
   stats?: StatFilter[];
@@ -85,7 +92,9 @@ const SKIP_CATEGORIES = new Set<ItemCategory>([
   ItemCategory.Voidstone,
   ItemCategory.Augment,
   ItemCategory.Wombgift,
-  ItemCategory.AssassinCoin,
+  ItemCategory.Jewel,
+  ItemCategory.AbyssJewel,
+  ItemCategory.ClusterJewel,
 ]);
 
 const SPECIAL_RING_BASES = new Set([
@@ -203,14 +212,134 @@ export function buildSmartStashPlan(
   item: ParsedItem,
   opts: SmartFilterOptions,
 ): SmartStashPlan {
-  if (!item.category || SKIP_CATEGORIES.has(item.category)) {
+  // High-tier trial coins (Djinn Barya / Inscribed Ultimatum awarding >= 3 Ascendancy points)
+  if (item.trials != null) {
+    const pts = ascendancyPointsByAreaLevel(
+      item.info.refName,
+      item.areaLevel ?? 0,
+    );
+    if (pts >= 3) {
+      const filters = createFilters(item, {
+        league: opts.league,
+        currency: null,
+        listingType: opts.listingType,
+        collapseListings: "api",
+        activateStockFilter: false,
+        exact: true,
+        useEn: true,
+      });
+      return {
+        kind: "trade-search",
+        reason: `${pts}-pt trial coin`,
+        isRareBase: false,
+        isSpecialBase: false,
+        openMods: 0,
+        keptStatCount: 0,
+        keptStatLabels: [`Area Level: ${item.areaLevel ?? 0}+`, `${pts} Ascendancy pts`],
+        filters,
+        stats: [],
+      };
+    }
     return {
       kind: "skip",
-      reason: "Skipped non-gear item",
+      reason: `Low-tier trial coin (${pts} pt)`,
       isRareBase: false,
       isSpecialBase: false,
       openMods: 0,
       keptStatCount: 0,
+      keptStatLabels: [],
+    };
+  }
+
+  // Assassin Coins (Prospero's Coin)
+  if (item.category === ItemCategory.AssassinCoin) {
+    if (item.isUnidentified) {
+      return {
+        kind: "skip",
+        reason: "Unidentified coin",
+        isRareBase: false,
+        isSpecialBase: false,
+        openMods: 0,
+        keptStatCount: 0,
+        keptStatLabels: [],
+      };
+    }
+    if (item.statsByType.length === 0 && opts.findPrice) {
+      const detailsId = getDetailsId(item);
+      const entry = detailsId ? opts.findPrice(detailsId) : null;
+      const chaos = entry ? divToChaos(entry.primaryValue, opts.rates) : undefined;
+      if (chaos != null && Number.isFinite(chaos)) {
+        return {
+          kind: "instant-price",
+          reason: "poe.ninja coin",
+          isRareBase: false,
+          isSpecialBase: false,
+          openMods: 0,
+          keptStatCount: 0,
+          keptStatLabels: [],
+          instantChaosPrice: chaos,
+        };
+      }
+    }
+
+    const filters = createFilters(item, {
+      league: opts.league,
+      currency: null,
+      listingType: opts.listingType,
+      collapseListings: "api",
+      activateStockFilter: false,
+      exact: true,
+      useEn: true,
+    });
+    const stats = createExactStatFilters(item, item.statsByType, {
+      searchStatRange: 10,
+      defaultAllSelected: false,
+    });
+    let active = stats.filter((f) => !f.disabled);
+    if (active.length === 0) {
+      const coinTags = new Set<FilterTag>([
+        FilterTag.Implicit,
+        FilterTag.Explicit,
+        FilterTag.Enchant,
+      ]);
+      const candidates = stats.filter(
+        (f) => !f.hidden && coinTags.has(f.tag),
+      );
+      for (const f of candidates.slice(0, 4)) {
+        f.disabled = false;
+      }
+      active = stats.filter((f) => !f.disabled);
+    }
+    const labels = formatStatLabels(active);
+    return {
+      kind: "trade-search",
+      reason:
+        active.length > 0
+          ? `Assassin Coin (${active.length} mods)`
+          : "Assassin Coin",
+      isRareBase: false,
+      isSpecialBase: false,
+      openMods: 0,
+      keptStatCount: active.length,
+      keptStatLabels: labels,
+      filters,
+      stats,
+    };
+  }
+
+  if (!item.category || SKIP_CATEGORIES.has(item.category)) {
+    const isJewel =
+      item.category === ItemCategory.Jewel ||
+      item.category === ItemCategory.AbyssJewel ||
+      item.category === ItemCategory.ClusterJewel;
+    return {
+      kind: "skip",
+      reason: isJewel ? "Jewels disabled" : "Skipped non-gear item",
+      isRareBase: false,
+      isSpecialBase: false,
+      openMods: 0,
+      keptStatCount: 0,
+      keptStatLabels: [],
     };
   }
 
@@ -228,6 +357,7 @@ export function buildSmartStashPlan(
           isSpecialBase: false,
           openMods: 0,
           keptStatCount: 0,
+          keptStatLabels: [],
           instantChaosPrice: chaos,
         };
       }
@@ -249,6 +379,7 @@ export function buildSmartStashPlan(
       isSpecialBase: false,
       openMods: 0,
       keptStatCount: 0,
+      keptStatLabels: [],
       filters,
       stats: [],
     };
@@ -262,6 +393,7 @@ export function buildSmartStashPlan(
       isSpecialBase: false,
       openMods: 0,
       keptStatCount: 0,
+      keptStatLabels: [],
     };
   }
 
@@ -285,36 +417,14 @@ export function buildSmartStashPlan(
     item.rarity === ItemRarity.Magic
   ) {
     if (isRareBase) {
-      if (ninjaBaseChaos != null && valuableNinjaBase) {
-        return {
-          kind: "base-instant",
-          reason: specialBase ? "Special base" : "Valuable base",
-          isRareBase: true,
-          isSpecialBase: specialBase,
-          openMods: 0,
-          keptStatCount: 0,
-          instantChaosPrice: ninjaBaseChaos,
-        };
-      }
-      const exactFilters = createFilters(item, {
-        league: opts.league,
-        currency: null,
-        listingType: opts.listingType,
-        collapseListings: "api",
-        activateStockFilter: false,
-        exact: true,
-        useEn: true,
-      });
-      return {
-        kind: "base-trade-search",
-        reason: "Rare crafting base",
-        isRareBase: true,
-        isSpecialBase: specialBase,
-        openMods: 0,
-        keptStatCount: 0,
-        filters: exactFilters,
-        stats: [],
-      };
+      return buildBasePlan(
+        item,
+        opts,
+        specialBase,
+        ninjaBaseChaos,
+        valuableNinjaBase,
+        0,
+      );
     }
 
     return {
@@ -324,6 +434,7 @@ export function buildSmartStashPlan(
       isSpecialBase: false,
       openMods: 0,
       keptStatCount: 0,
+      keptStatLabels: [],
     };
   }
 
@@ -377,36 +488,14 @@ export function buildSmartStashPlan(
 
   if (keptStats === 0) {
     if (isRareBase) {
-      if (ninjaBaseChaos != null && valuableNinjaBase) {
-        return {
-          kind: "base-instant",
-          reason: specialBase ? "Special base" : "Valuable base",
-          isRareBase: true,
-          isSpecialBase: specialBase,
-          openMods,
-          keptStatCount: 0,
-          instantChaosPrice: ninjaBaseChaos,
-        };
-      }
-      const exactFilters = createFilters(item, {
-        league: opts.league,
-        currency: null,
-        listingType: opts.listingType,
-        collapseListings: "api",
-        activateStockFilter: false,
-        exact: true,
-        useEn: true,
-      });
-      return {
-        kind: "base-trade-search",
-        reason: "Rare crafting base",
-        isRareBase: true,
-        isSpecialBase: specialBase,
+      return buildBasePlan(
+        item,
+        opts,
+        specialBase,
+        ninjaBaseChaos,
+        valuableNinjaBase,
         openMods,
-        keptStatCount: 0,
-        filters: exactFilters,
-        stats: [],
-      };
+      );
     }
 
     return {
@@ -416,8 +505,11 @@ export function buildSmartStashPlan(
       isSpecialBase: false,
       openMods,
       keptStatCount: 0,
+      keptStatLabels: [],
     };
   }
+
+  const keptStatLabels = formatStatLabels(stats.filter((f) => !f.disabled));
 
   return {
     kind: "trade-search",
@@ -428,8 +520,60 @@ export function buildSmartStashPlan(
     isSpecialBase: specialBase,
     openMods,
     keptStatCount: keptStats,
+    keptStatLabels,
     filters,
     stats,
+  };
+}
+
+function buildBasePlan(
+  item: ParsedItem,
+  opts: SmartFilterOptions,
+  specialBase: boolean,
+  ninjaBaseChaos: number | undefined,
+  valuableNinjaBase: boolean,
+  openMods: number,
+): SmartStashPlan {
+  if (ninjaBaseChaos != null && valuableNinjaBase && !item.isFractured) {
+    return {
+      kind: "base-instant",
+      reason: specialBase ? "Special base" : "Valuable base",
+      isRareBase: true,
+      isSpecialBase: specialBase,
+      openMods,
+      keptStatCount: 0,
+      keptStatLabels: [],
+      instantChaosPrice: ninjaBaseChaos,
+    };
+  }
+
+  const exactFilters = createFilters(item, {
+    league: opts.league,
+    currency: null,
+    listingType: opts.listingType,
+    collapseListings: "api",
+    activateStockFilter: false,
+    exact: true,
+    useEn: true,
+  });
+  const exactStats =
+    item.isFractured && !item.isUnidentified
+      ? createExactStatFilters(item, item.statsByType, {
+          searchStatRange: 10,
+          defaultAllSelected: false,
+        })
+      : [];
+  const activeExact = exactStats.filter((f) => !f.disabled);
+  return {
+    kind: "base-trade-search",
+    reason: item.isFractured ? "Fractured base" : "Rare crafting base",
+    isRareBase: true,
+    isSpecialBase: specialBase,
+    openMods,
+    keptStatCount: activeExact.length,
+    keptStatLabels: formatStatLabels(activeExact),
+    filters: exactFilters,
+    stats: exactStats,
   };
 }
 
@@ -626,6 +770,8 @@ function selectSmartStatsForCategory(
         enable(f);
       } else if (f.statRef === "#% total to Chaos Resistance" && qualifiesChaosRes(f)) {
         enable(f);
+      } else if (isRarityFilter(f) && v != null && v >= 15) {
+        enable(f);
       } else if (
         category === ItemCategory.Boots &&
         f.statRef === "#% increased Movement Speed" &&
@@ -663,6 +809,19 @@ function selectSmartStatsForCategory(
   return kept;
 }
 
+function formatStatLabels(filters: StatFilter[]): string[] {
+  return filters.map((f) => {
+    const label = f.text.replace(/\n/g, " ").trim();
+    if (f.roll && typeof f.roll.min === "number") {
+      if (label.includes("#")) {
+        return label.replace("#", `${f.roll.min}+`);
+      }
+      return `${label}: ${f.roll.min}+`;
+    }
+    return label;
+  });
+}
+
 function signedRoll(f: StatFilter): number | null {
   if (!f.roll) return null;
   return f.roll.isNegated ? -f.roll.value : f.roll.value;
@@ -685,7 +844,9 @@ function isRarityFilter(f: StatFilter): boolean {
     (f.tag === FilterTag.Explicit ||
       f.tag === FilterTag.Implicit ||
       f.tag === FilterTag.Enchant ||
-      f.tag === FilterTag.Corrupted)
+      f.tag === FilterTag.Corrupted ||
+      f.tag === FilterTag.Fractured ||
+      f.tag === FilterTag.Desecrated)
   );
 }
 
@@ -694,7 +855,9 @@ function isSpiritFilter(f: StatFilter): boolean {
     f.statRef === "# to Spirit" &&
     (f.tag === FilterTag.Explicit ||
       f.tag === FilterTag.Enchant ||
-      f.tag === FilterTag.Corrupted)
+      f.tag === FilterTag.Corrupted ||
+      f.tag === FilterTag.Fractured ||
+      f.tag === FilterTag.Desecrated)
   );
 }
 
@@ -704,6 +867,8 @@ function isSkillLevelFilter(f: StatFilter): boolean {
     f.statRef.endsWith(" Skills") &&
     (f.tag === FilterTag.Explicit ||
       f.tag === FilterTag.Enchant ||
-      f.tag === FilterTag.Corrupted)
+      f.tag === FilterTag.Corrupted ||
+      f.tag === FilterTag.Fractured ||
+      f.tag === FilterTag.Desecrated)
   );
 }

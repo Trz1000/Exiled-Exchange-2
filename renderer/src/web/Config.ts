@@ -170,7 +170,7 @@ export interface Config {
 
 export const defaultConfig = (): Config => ({
   configVersion: 37,
-  forkConfigVersion: 3,
+  forkConfigVersion: 4,
   overlayKey: "Shift + Space",
   overlayBackground: "rgba(129, 139, 149, 0.15)",
   overlayBackgroundClose: true,
@@ -756,6 +756,18 @@ function upgradeConfig(_config: Config): Config {
       });
     }
     config.forkConfigVersion = 3;
+  }
+
+  if ((config.forkConfigVersion ?? 0) < 4) {
+    for (const w of config.widgets) {
+      if (w.wmType === "stash-price-check") {
+        w.showBelowThreshold = true;
+        if (w.hoverDelayMs === 38) {
+          w.hoverDelayMs = 45;
+        }
+      }
+    }
+    config.forkConfigVersion = 4;
   }
 
   // Strip transient calibration flags so they can never persist across restarts

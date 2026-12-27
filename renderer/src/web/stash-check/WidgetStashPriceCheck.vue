@@ -66,6 +66,18 @@
           {{ stash.baseCount.value }} {{ t("stash_check.bases_short") }}
         </span>
         <span
+          v-if="wm.active.value && stash.trimmedCount.value > 0"
+          class="text-gray-400 tabular-nums"
+        >
+          {{ stash.trimmedCount.value }} {{ t("stash_check.low_short") }}
+        </span>
+        <span
+          v-if="wm.active.value && stash.skippedCount.value > 0"
+          class="text-gray-500 tabular-nums"
+        >
+          {{ stash.skippedCount.value }} {{ t("stash_check.skip_short") }}
+        </span>
+        <span
           v-if="stash.pausedReason.value"
           class="border-l border-gray-700 pl-2 text-yellow-300"
         >
@@ -74,6 +86,17 @@
         <button
           type="button"
           class="ml-1 rounded bg-gray-800 px-1.5 py-0.5 text-gray-200 hover:bg-gray-700"
+          @click="toggleShowAll"
+        >
+          {{
+            config.showBelowThreshold
+              ? "All"
+              : `≥ ${config.minPriceThresholdChaos}c Only`
+          }}
+        </button>
+        <button
+          type="button"
+          class="rounded bg-gray-800 px-1.5 py-0.5 text-gray-200 hover:bg-gray-700"
           @click="stash.toggleOverlay()"
         >
           {{ t("stash_check.hide") }}
@@ -316,16 +339,25 @@ Host.onEvent("MAIN->CLIENT::widget-action", (e) => {
 });
 
 const visibleItems = computed<StashEvaluatedItem[]>(() => {
+  if (props.config.showBelowThreshold) {
+    return stash.items.value;
+  }
   const minChaos = props.config.minPriceThresholdChaos ?? 5;
   return stash.items.value.filter((it) => {
-    if (it.isRareBase) return true;
+    if (it.status === "base") return true;
     if (it.status === "no-match") return true;
+    if (it.status === "queued" || it.status === "checking") return true;
     if (it.status === "priced" && it.chaosPrice != null) {
-      return it.chaosPrice >= minChaos || props.config.showBelowThreshold;
+      return it.chaosPrice >= minChaos;
     }
     return false;
   });
 });
+
+function toggleShowAll() {
+  props.config.showBelowThreshold = !props.config.showBelowThreshold;
+  saveConfig();
+}
 
 function isHit(item: StashEvaluatedItem): boolean {
   const minChaos = props.config.minPriceThresholdChaos ?? 5;
@@ -347,7 +379,7 @@ function isDivTier(item: StashEvaluatedItem): boolean {
 }
 
 function cellClasses(item: StashEvaluatedItem): string {
-  if (item.isRareBase && !isHit(item)) {
+  if (item.status === "base") {
     return "border-2 border-purple-400";
   }
   if (isHit(item)) {
@@ -355,8 +387,20 @@ function cellClasses(item: StashEvaluatedItem): string {
     if ((item.chaosPrice ?? 0) >= 20) return "border-2 border-yellow-500";
     return "border-2 border-green-400";
   }
+  if (item.status === "checking") {
+    return "border border-blue-400";
+  }
+  if (item.status === "queued") {
+    return "border border-dashed border-blue-500/70";
+  }
   if (item.status === "no-match") {
     return "border border-dashed border-gray-400";
+  }
+  if (item.status === "error") {
+    return "border border-red-500/70";
+  }
+  if (item.status === "trimmed" || item.status === "skipped") {
+    return "border border-gray-700/80";
   }
   return "border border-gray-600";
 }
@@ -367,14 +411,20 @@ function cellStyle(item: StashEvaluatedItem): Record<string, string> {
   const maxH = Math.max(1, Math.min(item.h, g - item.row));
 
   let bg = "rgba(15, 23, 42, 0.18)";
-  if (item.isRareBase && !isHit(item)) {
+  if (item.status === "base") {
     bg = "rgba(159, 122, 234, 0.22)";
   } else if (isHit(item)) {
     if (isDivTier(item)) bg = "rgba(250, 204, 21, 0.24)";
     else if ((item.chaosPrice ?? 0) >= 20) bg = "rgba(236, 201, 75, 0.18)";
     else bg = "rgba(72, 187, 120, 0.18)";
+  } else if (item.status === "checking") {
+    bg = "rgba(59, 130, 246, 0.2)";
+  } else if (item.status === "queued") {
+    bg = "rgba(30, 58, 138, 0.14)";
   } else if (item.status === "no-match") {
     bg = "rgba(160, 174, 192, 0.1)";
+  } else if (item.status === "trimmed" || item.status === "skipped") {
+    bg = "rgba(15, 23, 42, 0.12)";
   }
 
   return {
@@ -387,24 +437,34 @@ function cellStyle(item: StashEvaluatedItem): Record<string, string> {
 }
 
 function badgeTextClass(item: StashEvaluatedItem): string {
-  if (item.isRareBase && !isHit(item)) return "text-purple-200";
+  if (item.status === "base") return "text-purple-200";
   if (isHit(item)) {
     if (isDivTier(item)) return "text-yellow-200";
     if ((item.chaosPrice ?? 0) >= 20) return "text-yellow-300";
     return "text-green-200";
   }
+  if (item.status === "checking") return "text-blue-200";
+  if (item.status === "queued") return "text-blue-300";
   if (item.status === "no-match") return "text-gray-300";
+  if (item.status === "error") return "text-red-300";
+  if (item.status === "trimmed") return "text-gray-400";
+  if (item.status === "skipped") return "text-gray-500";
   return "text-gray-400";
 }
 
 function badgeLabel(item: StashEvaluatedItem): string {
   const rates = poeninja.allRates.value;
-  if (item.isRareBase) {
+  if (item.status === "base") {
     if (item.chaosPrice != null) {
       return `Base ${formatShortChaosPrice(item.chaosPrice, rates)}`;
     }
     return "Base";
   }
+  if (item.status === "checking") return t("stash_check.checking_badge");
+  if (item.status === "queued") return t("stash_check.wait_badge");
+  if (item.status === "trimmed") return t("stash_check.low_badge");
+  if (item.status === "skipped") return t("stash_check.skip_badge");
+  if (item.status === "error") return "Err";
   if (item.status === "no-match") {
     return t("stash_check.no_match");
   }
@@ -415,17 +475,27 @@ function badgeLabel(item: StashEvaluatedItem): string {
 }
 
 function cellTooltip(item: StashEvaluatedItem): string {
-  const parts = [item.name];
+  const lines = [item.name];
+  const meta: string[] = [];
   if (item.chaosPrice != null) {
-    parts.push(`~${formatShortChaosPrice(item.chaosPrice, poeninja.allRates.value)}`);
+    meta.push(`~${formatShortChaosPrice(item.chaosPrice, poeninja.allRates.value)}`);
   }
   if (item.openMods > 0) {
-    parts.push(`+${item.openMods} open`);
+    meta.push(`+${item.openMods} open`);
   }
   if (item.reason) {
-    parts.push(`(${item.reason})`);
+    meta.push(item.reason);
   }
-  return parts.join(" · ");
+  if (meta.length > 0) {
+    lines.push(meta.join(" · "));
+  }
+  if (item.keptStatLabels.length > 0) {
+    lines.push(`Filters: ${item.keptStatLabels.join(", ")}`);
+  }
+  if (item.error) {
+    lines.push(`Error: ${item.error}`);
+  }
+  return lines.join("\n");
 }
 
 function openInPriceCheck(item: StashEvaluatedItem, e: MouseEvent) {

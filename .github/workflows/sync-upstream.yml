@@ -39,15 +39,17 @@ jobs:
 
           git remote add upstream https://github.com/Kvan7/Exiled-Exchange-2.git
           git fetch upstream master
-          git fetch origin master
 
           UPSTREAM_SHA="$(git rev-parse upstream/master)"
-          ORIGIN_MASTER_SHA="$(git rev-parse origin/master)"
           echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
 
-          if [ "$UPSTREAM_SHA" != "$ORIGIN_MASTER_SHA" ]; then
-            echo "Fast-forwarding origin/master to upstream/master (${UPSTREAM_SHA})"
-            git push origin "upstream/master:refs/heads/master"
+          if git ls-remote --exit-code --heads origin master >/dev/null 2>&1; then
+            git fetch origin master
+            ORIGIN_MASTER_SHA="$(git rev-parse origin/master)"
+            if [ "$UPSTREAM_SHA" != "$ORIGIN_MASTER_SHA" ]; then
+              echo "Fast-forwarding origin/master to upstream/master (${UPSTREAM_SHA})"
+              git push origin "upstream/master:refs/heads/master"
+            fi
           fi
 
           if git merge-base --is-ancestor upstream/master HEAD; then

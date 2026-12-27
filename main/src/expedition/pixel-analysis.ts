@@ -21,6 +21,7 @@ export interface RowGildedDetection {
   rowBottom: number;
   gildedIndices: number[];
   detectedTileCount: number;
+  wrapped?: boolean;
 }
 
 export interface PanelLayoutMetrics {
@@ -652,21 +653,7 @@ export function findParchmentRightEdge(
 
   let resolvedPitch = rowPitch;
   if (resolvedPitch === undefined || !Number.isFinite(resolvedPitch)) {
-    const centers = lines.map((l) => l.y + l.height * 0.5).sort((a, b) => a - b);
-    const deltas: number[] = [];
-    const maxSingleRowGap = Math.max(24, height * 0.14);
-    for (let i = 1; i < centers.length; i++) {
-      const d = centers[i] - centers[i - 1];
-      if (d >= 16 && d <= maxSingleRowGap) deltas.push(d);
-    }
-    if (deltas.length > 0) {
-      deltas.sort((a, b) => a - b);
-      resolvedPitch = deltas[Math.floor(deltas.length / 2)];
-    } else {
-      const avgH =
-        lines.reduce((sum, l) => sum + l.height, 0) / lines.length;
-      resolvedPitch = Math.max(24, Math.round(avgH * 2.55));
-    }
+    resolvedPitch = estimateRowPitch(lines, height);
   }
 
   // Sample the text-free upper-inner strip band plus mid-band across the top rows
@@ -759,6 +746,44 @@ export function isLineOnParchment(
 }
 
 /**
+ * Estimates single-line row pitch from OCR line centers, isolating the single-line delta
+ * cluster on mixed panels and converting wrapped 2-line pitch when every row wraps.
+ */
+function estimateRowPitch(lines: readonly OcrLineBox[], height: number): number {
+  const heights = lines.map((l) => l.height).sort((a, b) => a - b);
+  const medianLineH =
+    heights.length > 0 ? heights[Math.floor(heights.length / 2)] : 14;
+  const minDelta = Math.max(16, medianLineH * 1.5);
+  const maxDelta = Math.max(24, height * 0.16);
+
+  const centers = lines.map((l) => l.y + l.height * 0.5).sort((a, b) => a - b);
+  const deltas: number[] = [];
+  for (let i = 1; i < centers.length; i++) {
+    const d = centers[i] - centers[i - 1];
+    if (d >= minDelta && d <= maxDelta) {
+      deltas.push(d);
+    }
+  }
+
+  if (deltas.length > 0) {
+    deltas.sort((a, b) => a - b);
+    const base = deltas[0];
+    const singleDeltas = deltas.filter((d) => d <= base * 1.35);
+    let pitch = singleDeltas[Math.floor(singleDeltas.length / 2)];
+    if (pitch > medianLineH * 3.95) {
+      pitch = Math.round(pitch / 1.71);
+    }
+    return pitch;
+  }
+
+  const avgH =
+    lines.length > 0
+      ? lines.reduce((sum, l) => sum + l.height, 0) / lines.length
+      : 14;
+  return Math.max(24, Math.round(avgH * 2.55));
+}
+
+/**
  * Computes scale-invariant layout metrics (`stripLeft` and `rowPitch`) directly from the
  * detected OCR lines and the sharp dark-book-margin -> warm-parchment left edge.
  */
@@ -768,27 +793,8 @@ export function estimatePanelLayout(
   height: number,
   lines: readonly OcrLineBox[],
 ): PanelLayoutMetrics {
-  // 1. Estimate rowPitch from median spacing between consecutive OCR line centers
-  const deltas: number[] = [];
-  const centers = lines.map((l) => l.y + l.height * 0.5).sort((a, b) => a - b);
-  const maxSingleRowGap = Math.max(24, height * 0.14);
-  for (let i = 1; i < centers.length; i++) {
-    const d = centers[i] - centers[i - 1];
-    if (d >= 16 && d <= maxSingleRowGap) {
-      deltas.push(d);
-    }
-  }
-  let rowPitch: number;
-  if (deltas.length > 0) {
-    deltas.sort((a, b) => a - b);
-    rowPitch = deltas[Math.floor(deltas.length / 2)];
-  } else {
-    const avgH =
-      lines.length > 0
-        ? lines.reduce((sum, l) => sum + l.height, 0) / lines.length
-        : 14;
-    rowPitch = Math.max(24, Math.round(avgH * 2.55));
-  }
+  // 1. Estimate rowPitch from the single-line OCR center spacing cluster
+  const rowPitch = estimateRowPitch(lines, height);
 
   // 2. Measure stripLeft (transition from dark book left border into warm parchment strip)
   const stride = width * 4;
@@ -862,7 +868,8 @@ export function detectRowGildedTiles(
   // Exact vertical anchor locked directly to the OCR reward text pixels (±1.5px across all rows)
   const centerY = line.y + line.height * 0.45;
   const halfRow = rowPitch * 0.48;
-  const rowTop = clampInt(Math.round(centerY - halfRow), 0, height - 1);
+  let wrapped = false;
+  let rowTop = clampInt(Math.round(centerY - halfRow), 0, height - 1);
   const rowBottom = clampInt(Math.round(centerY + halfRow), rowTop, height - 1);
 
   // 1. Primary scan: single-line row icon strip immediately left of the OCR reward text
@@ -885,13 +892,17 @@ export function detectRowGildedTiles(
   // 2. Wrapped 2-line row fallback (6-10 runes spanning full row width above the text):
   //    scan the band directly above the text only if no previous reward row occupies it.
   if (gildedIndices.length === 0) {
-    const upperCenterY = centerY - rowPitch * 0.92;
+    const upperCenterY = centerY - rowPitch * 0.8;
     const upperY0 = clampInt(Math.round(upperCenterY - halfTile), 0, height - 1);
     const upperY1 = clampInt(Math.round(upperCenterY + halfTile), upperY0, height - 1);
     const hasSpaceAbove =
-      prevLineBottomY === undefined || upperY0 > prevLineBottomY + 4;
+      prevLineBottomY === undefined || upperY0 > prevLineBottomY + 2;
     if (hasSpaceAbove && upperY1 < line.y - 2) {
-      const wrapMaxX = clampInt(Math.round(panelRightX - 6), stripLeft, width - 1);
+      const wrapMaxX = clampInt(
+        Math.min(Math.round(panelRightX - 6), Math.round(stripLeft + rowPitch * 9.0)),
+        stripLeft,
+        width - 1,
+      );
       gildedIndices = findGildedSlotsInBand(
         cropBgra,
         stride,
@@ -902,6 +913,10 @@ export function detectRowGildedTiles(
         upperY1,
         rowPitch,
       );
+      if (gildedIndices.length > 0) {
+        wrapped = true;
+        rowTop = clampInt(Math.round(upperCenterY - halfRow), 0, height - 1);
+      }
     }
   }
 
@@ -913,6 +928,7 @@ export function detectRowGildedTiles(
     // Geometric grid maps gilded cages directly to absolute 0-based slots without depending
     // on fragile dark-border plate counting.
     detectedTileCount: 0,
+    wrapped,
   };
 }
 
@@ -946,7 +962,7 @@ function findGildedSlotsInBand(
     colGold[i] = hits / spanY;
   }
 
-  // Extract contiguous vertical gold bar peaks (tall vertical edges of the gilded cage)
+  // Extract contiguous vertical gold bar peaks (bridging 1px bevel grooves inside double-bevel edges)
   const bars: Array<{ x: number; v: number }> = [];
   let idx = 0;
   while (idx < colCount) {
@@ -954,8 +970,15 @@ function findGildedSlotsInBand(
       let bestX = xStart + idx;
       let bestV = colGold[idx];
       let j = idx;
-      while (j + 1 < colCount && colGold[j + 1] >= 0.28) {
-        j++;
+      while (
+        (j + 1 < colCount && colGold[j + 1] >= 0.28) ||
+        (j + 2 < colCount && colGold[j + 2] >= 0.28)
+      ) {
+        if (j + 1 < colCount && colGold[j + 1] >= 0.28) {
+          j++;
+        } else {
+          j += 2;
+        }
         if (colGold[j] > bestV) {
           bestV = colGold[j];
           bestX = xStart + j;
@@ -969,16 +992,23 @@ function findGildedSlotsInBand(
   }
 
   // Pair left + right cage bars separated by ~1 rune plate width (0.65..0.96 * rowPitch)
+  // using best-scoring non-overlapping interval selection.
   const minCageW = rowPitch * 0.65;
   const maxCageW = rowPitch * 0.96;
+  const idealCageW = rowPitch * 0.76;
   const tileStride = rowPitch * 0.855;
   const firstTileLeft = stripLeft + rowPitch * 0.13;
 
-  const slots = new Set<number>();
-  let i = 0;
-  while (i < bars.length) {
+  const candidates: Array<{
+    slot: number;
+    leftX: number;
+    rightX: number;
+    score: number;
+    widthErr: number;
+  }> = [];
+
+  for (let i = 0; i < bars.length; i++) {
     const left = bars[i];
-    let paired = false;
     for (let j = i + 1; j < bars.length; j++) {
       const right = bars[j];
       const w = right.x - left.x;
@@ -992,14 +1022,33 @@ function findGildedSlotsInBand(
           (cageCenterX - (firstTileLeft + tileStride * 0.45)) / tileStride,
         );
         if (slot >= 0 && slot <= 9) {
-          slots.add(slot);
+          candidates.push({
+            slot,
+            leftX: left.x,
+            rightX: right.x,
+            score: left.v + right.v,
+            widthErr: Math.abs(w - idealCageW),
+          });
         }
-        i = j + 1;
-        paired = true;
-        break;
       }
     }
-    if (!paired) i++;
+  }
+
+  candidates.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.widthErr - b.widthErr;
+  });
+
+  const chosen: Array<{ leftX: number; rightX: number }> = [];
+  const slots = new Set<number>();
+  for (const cand of candidates) {
+    if (slots.has(cand.slot)) continue;
+    const overlaps = chosen.some(
+      (u) => !(cand.rightX < u.leftX || cand.leftX > u.rightX),
+    );
+    if (overlaps) continue;
+    chosen.push({ leftX: cand.leftX, rightX: cand.rightX });
+    slots.add(cand.slot);
   }
 
   return Array.from(slots).sort((a, b) => a - b);

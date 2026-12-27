@@ -978,4 +978,217 @@ describe("expedition pixel analysis (main-process image helpers)", () => {
     const rightEdge = findParchmentRightEdge(bgra, w, h, lines, layout.rowPitch);
     expect(rightEdge).toBe(Math.round(380 + 60 * 1.03));
   });
+
+  it("handles mixed wrapped 2-line + single-line rows without inflating rowPitch or leaking cages", () => {
+    const w = 800;
+    const h = 1267;
+    const bgra = Buffer.alloc(w * h * 4);
+    const setPx = (x: number, y: number, r: number, g: number, b: number) => {
+      if (x < 0 || x >= w || y < 0 || y >= h) return;
+      const off = (y * w + x) * 4;
+      bgra[off] = b;
+      bgra[off + 1] = g;
+      bgra[off + 2] = r;
+      bgra[off + 3] = 255;
+    };
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) setPx(x, y, 22, 24, 26);
+    }
+
+    const stripLeft = 60;
+    const panelRightX = 640;
+    const rowPitch = 63;
+    const tileStride = rowPitch * 0.855;
+    const firstTileLeft = stripLeft + rowPitch * 0.13;
+    const slot3Center = firstTileLeft + tileStride * 3.45;
+    const slot3Left = Math.round(slot3Center - 24);
+    const slot3Right = slot3Left + 48;
+
+    const lines = [
+      // 3 wrapped 2-line rows (108px gaps); row 0 box has a descender height=30
+      { text: "1x Sovereign Alloy", x: 110, y: 190, width: 220, height: 30 },
+      { text: "1x Perfect Chaos Orb", x: 110, y: 298, width: 240, height: 24 },
+      { text: "1x Perfect Exalted Orb", x: 110, y: 406, width: 245, height: 24 },
+      // 6 single-line rows (63px gaps)
+      { text: "1x Reward Row 3", x: 260, y: 469, width: 190, height: 24 },
+      { text: "1x Reward Row 4", x: 260, y: 532, width: 190, height: 24 },
+      { text: "1x Reward Row 5", x: 260, y: 595, width: 190, height: 24 },
+      { text: "1x Reward Row 6", x: 260, y: 658, width: 190, height: 24 },
+      { text: "1x Reward Row 7", x: 260, y: 721, width: 190, height: 24 },
+      { text: "1x Reward Row 8", x: 260, y: 784, width: 190, height: 24 },
+    ];
+
+    // Cream parchment interior covering all rows and upper wrapped icon bands
+    for (let y = 100; y <= 840; y++) {
+      for (let x = stripLeft; x <= 575; x++) {
+        setPx(x, y, 232, 222, 198);
+      }
+    }
+
+    // Draw gilded cages on slot 3 at the true wrapped upper center (centerY - rowPitch * 0.8)
+    for (const rowIdx of [0, 1, 2]) {
+      const textCenterY = lines[rowIdx].y + lines[rowIdx].height * 0.45;
+      const cageCenterY = Math.round(textCenterY - rowPitch * 0.8);
+      for (let y = cageCenterY - 22; y <= cageCenterY + 22; y++) {
+        setPx(slot3Left, y, 242, 205, 76);
+        setPx(slot3Left + 1, y, 242, 205, 76);
+        setPx(slot3Right, y, 242, 205, 76);
+        setPx(slot3Right + 1, y, 242, 205, 76);
+      }
+    }
+
+    // Draw a decoy cage immediately above row 3's text (overlapping row 2's text bottom band)
+    // to confirm row 3 refuses to scan upward into the prior row's space.
+    for (let y = 408; y <= 448; y++) {
+      setPx(slot3Left, y, 242, 205, 76);
+      setPx(slot3Left + 1, y, 242, 205, 76);
+      setPx(slot3Right, y, 242, 205, 76);
+      setPx(slot3Right + 1, y, 242, 205, 76);
+    }
+
+    const layout = estimatePanelLayout(bgra, w, h, lines);
+    expect(layout.stripLeft).toBe(stripLeft);
+    expect(layout.rowPitch).toBe(63);
+
+    // findParchmentRightEdge must also infer the same single-row pitch when omitted
+    expect(findParchmentRightEdge(bgra, w, h, lines)).toBe(
+      Math.round(575 + 63 * 1.03),
+    );
+
+    let prevLineBottomY: number | undefined;
+    const detections = lines.map((line) => {
+      const det = detectRowGildedTiles(
+        bgra,
+        w,
+        h,
+        line,
+        panelRightX,
+        layout,
+        prevLineBottomY,
+      );
+      prevLineBottomY = line.y + line.height;
+      return det;
+    });
+
+    expect(detections[0].gildedIndices).toEqual([3]);
+    expect(detections[0].wrapped).toBe(true);
+    expect(detections[1].gildedIndices).toEqual([3]);
+    expect(detections[1].wrapped).toBe(true);
+    expect(detections[2].gildedIndices).toEqual([3]);
+    expect(detections[2].wrapped).toBe(true);
+    expect(detections[3].gildedIndices).toEqual([]);
+    expect(detections[3].wrapped).toBe(false);
+  });
+
+  it("converts all-wrapped 2-line panel pitch to single-row pitch", () => {
+    const w = 640;
+    const h = 1267;
+    const bgra = Buffer.alloc(w * h * 4, 24);
+    for (let y = 100; y <= 700; y++) {
+      for (let x = 60; x <= 560; x++) {
+        const off = (y * w + x) * 4;
+        bgra[off] = 198;
+        bgra[off + 1] = 222;
+        bgra[off + 2] = 232;
+        bgra[off + 3] = 255;
+      }
+    }
+
+    const lines = [0, 1, 2, 3].map((i) => ({
+      text: `1x Sovereign Alloy ${i}`,
+      x: 110,
+      y: 190 + i * 108,
+      width: 240,
+      height: 24,
+    }));
+
+    const layout = estimatePanelLayout(bgra, w, h, lines);
+    expect(layout.rowPitch).toBe(63);
+  });
+
+  it("merges double-bevel right cage border and prevents stray left bar or adjacent Opulent false positives", () => {
+    const w = 620;
+    const h = 180;
+    const bgra = Buffer.alloc(w * h * 4);
+    const setPx = (x: number, y: number, r: number, g: number, b: number) => {
+      if (x < 0 || x >= w || y < 0 || y >= h) return;
+      const off = (y * w + x) * 4;
+      bgra[off] = b;
+      bgra[off + 1] = g;
+      bgra[off + 2] = r;
+      bgra[off + 3] = 255;
+    };
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) setPx(x, y, 22, 24, 26);
+    }
+    for (let y = 24; y <= 104; y++) {
+      for (let x = 60; x <= 580; x++) setPx(x, y, 238, 228, 204);
+    }
+
+    const stripLeft = 60;
+    const rowPitch = 63;
+    const line = {
+      text: "5x Random Currency",
+      x: 420,
+      y: 50,
+      width: 150,
+      height: 24,
+    };
+    const centerY = Math.round(line.y + line.height * 0.45);
+    const halfTile = Math.round(rowPitch * 0.36); // 23 -> band y=38..84 (47px)
+
+    // Slot 2 cage centered around ~200: left bar x=175..176, double-bevel right bar x=223,
+    // 1px dark groove x=224, outer bevel x=225..227.
+    for (let y = centerY - halfTile + 1; y <= centerY + halfTile - 1; y++) {
+      setPx(175, y, 242, 205, 76);
+      setPx(176, y, 242, 205, 76);
+      setPx(223, y, 242, 205, 76);
+      setPx(224, y, 60, 48, 20); // 1px groove inside double-bevel
+      setPx(225, y, 242, 205, 76);
+      setPx(226, y, 242, 205, 76);
+      setPx(227, y, 242, 205, 76);
+    }
+
+    // Stray lower-density left noise bar (x=165, 22px / 47px = ~0.47) within maxCageW of x=223
+    for (let y = centerY - 11; y <= centerY + 10; y++) {
+      setPx(165, y, 242, 205, 76);
+    }
+
+    // Adjacent non-gilded Opulent rune on slot 3: sparse interior glyph + faint right edge (20px / 47px = ~0.43)
+    // that would pair with outer bevel x=225..227 if the double-bevel were split into two bars.
+    for (let y = centerY - 5; y <= centerY + 4; y++) {
+      for (let x = 246; x <= 262; x++) setPx(x, y, 236, 198, 72);
+    }
+    for (let y = centerY - 10; y <= centerY + 9; y++) {
+      setPx(278, y, 242, 205, 76);
+    }
+
+    const res = detectRowGildedTiles(bgra, w, h, line, 580, {
+      stripLeft,
+      rowPitch,
+    });
+    expect(res.gildedIndices).toEqual([2]);
+  });
+
+  it("prefers bestRow when equal-priority great runes tie across rows", () => {
+    const tiedPanel = matchExpeditionRows(
+      [
+        makeOcrRow("1x Ancient Rune of Splinters", 0, [3]), // ~4 ex, Opulent (prio 0)
+        makeOcrRow("1x Ancient Rune of Detonation", 1, [3]), // 2 c (bestRow), Opulent (prio 0)
+      ],
+      SAMPLE_PRICES,
+      dataset,
+      SAMPLE_RATES,
+    );
+    expect(tiedPanel[1].isBest).toBe(true);
+    expect(tiedPanel[0].gildedRunes.map((r) => r.name)).toEqual(["Opulent"]);
+    expect(tiedPanel[1].gildedRunes.map((r) => r.name)).toEqual(["Opulent"]);
+
+    const adv = computeRemnantAdvice(tiedPanel, SAMPLE_PRICES, SAMPLE_RATES);
+    expect(adv?.verdict).toBe("keep-reward");
+    expect(adv?.headline).toBe("Keep Best");
+    expect(adv?.reason).toContain("Opulent");
+  });
 });

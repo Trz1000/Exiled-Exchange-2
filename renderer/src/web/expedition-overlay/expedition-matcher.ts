@@ -418,7 +418,13 @@ export function computeRemnantAdvice(
         const currPrio = topGreatRune
           ? (GREAT_RUNE_PRIORITY[topGreatRune.name] ?? 99)
           : 999;
-        if (prio < currPrio) {
+        const shouldReplace =
+          prio < currPrio ||
+          (prio === currPrio &&
+            topGreatRow !== bestRow &&
+            (r === bestRow ||
+              (r.totalDiv ?? -1) > (topGreatRow?.totalDiv ?? -1)));
+        if (shouldReplace) {
           topGreatRune = rune;
           topGreatRow = r;
         }

@@ -520,7 +520,17 @@ const bannerCenterY = computed(() => {
   const first = matchedRows.value[0];
   const pitch = lastScan.value?.rowPitch ?? 0.044;
   if (!first) return 0.08;
-  return Math.max(0.03, first.centerY - Math.max(0.032, pitch));
+  const scannedHeaderY = lastScan.value?.headerCenterY;
+  const maxBannerY = first.centerY - Math.max(0.025, pitch * 0.65);
+  if (
+    typeof scannedHeaderY === "number" &&
+    Number.isFinite(scannedHeaderY) &&
+    scannedHeaderY > 0.01 &&
+    scannedHeaderY <= maxBannerY
+  ) {
+    return Math.max(0.025, scannedHeaderY);
+  }
+  return Math.max(0.025, first.centerY - Math.max(0.032, pitch));
 });
 
 const spinnerCenterY = computed(() => {

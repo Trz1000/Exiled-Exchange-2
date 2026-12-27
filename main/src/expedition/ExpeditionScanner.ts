@@ -855,7 +855,8 @@ export class ExpeditionScanner {
     );
 
     let prevLineBottomY: number | undefined;
-    const rows: ExpeditionOcrRow[] = candidateLines.map((line) => {
+    let firstRowTopCropY: number | undefined;
+    const rows: ExpeditionOcrRow[] = candidateLines.map((line, i) => {
       const gilded = detectRowGildedTiles(
         cropped.data,
         cropped.width,
@@ -865,6 +866,9 @@ export class ExpeditionScanner {
         layout,
         prevLineBottomY,
       );
+      if (i === 0) {
+        firstRowTopCropY = gilded.rowTop;
+      }
       prevLineBottomY = line.y + line.height;
       return {
         text: line.text,
@@ -881,9 +885,27 @@ export class ExpeditionScanner {
       };
     });
 
-    const firstCenterCropY =
-      candidateLines[0].y + candidateLines[0].height * 0.45;
-    const headerCropY = Math.max(10, firstCenterCropY - layout.rowPitch * 0.98);
+    const headerTitleLine = findHeaderTitleLine(
+      rawLines,
+      candidateLines[0].y,
+      layout.rowPitch,
+      cropped.data,
+      cropped.width,
+      cropped.height,
+    );
+    const fallbackFirstRowTopCropY =
+      firstRowTopCropY ??
+      Math.max(
+        0,
+        Math.round(
+          candidateLines[0].y +
+            candidateLines[0].height * 0.45 -
+            layout.rowPitch * 0.48,
+        ),
+      );
+    const headerCropY = headerTitleLine
+      ? Math.max(10, headerTitleLine.y + headerTitleLine.height * 0.5)
+      : Math.max(10, fallbackFirstRowTopCropY - layout.rowPitch * 0.48);
     const stripLeftCropX = layout.stripLeft;
     const stripRightCropX = Math.max(
       layout.stripLeft + 1,
@@ -1059,6 +1081,34 @@ export class ExpeditionScanner {
       payload: result,
     });
   }
+}
+
+/**
+ * Finds the panel header OCR line ("Runeshape Combinations") sitting on parchment
+ * strictly above the first reward row within `rowPitch * 3.5`.
+ */
+export function findHeaderTitleLine(
+  rawLines: readonly OcrLineBox[],
+  firstRewardY: number,
+  rowPitch: number,
+  cropBgra: Buffer,
+  cropWidth: number,
+  cropHeight: number,
+): OcrLineBox | null {
+  const maxDistance = rowPitch * 3.5;
+  let best: OcrLineBox | null = null;
+  for (const line of rawLines) {
+    const trimmed = line.text.trim();
+    if (!/runeshape|combination/i.test(trimmed)) continue;
+    const bottomY = line.y + line.height;
+    if (bottomY > firstRewardY) continue;
+    if (firstRewardY - bottomY > maxDistance) continue;
+    if (!isLineOnParchment(cropBgra, cropWidth, cropHeight, line)) continue;
+    if (!best || bottomY > best.y + best.height) {
+      best = { ...line, text: trimmed };
+    }
+  }
+  return best;
 }
 
 /**

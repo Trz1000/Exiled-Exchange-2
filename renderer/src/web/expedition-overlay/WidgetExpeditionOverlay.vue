@@ -58,11 +58,31 @@
       {{ statusNotice }}
     </div>
 
+    <!-- Compact loading spinner while OCR is actively scanning (stale cards hidden) -->
+    <div
+      v-if="config.enabled && !isCalibrating && isScanning"
+      class="fixed flex items-center"
+      :style="{
+        left: `calc(${(panelRightX * 100).toFixed(3)}% + 8px)`,
+        top: `${(spinnerCenterY * 100).toFixed(3)}%`,
+        transform: 'translateY(-50%)',
+      }"
+    >
+      <div
+        class="widget-default-style flex items-center gap-2 border border-gray-600 px-2.5 py-1 text-xs text-gray-200"
+        style="background: rgba(26, 32, 44, 0.96)"
+      >
+        <i class="fas fa-circle-notch fa-spin text-blue-400" />
+        <span class="whitespace-nowrap">{{ t("expedition_overlay.scanning") }}</span>
+      </div>
+    </div>
+
     <!-- Smart Remnant Reroll / Keep Advisor banner aligned beside the panel header -->
     <div
       v-if="
         config.enabled &&
         !isCalibrating &&
+        !isScanning &&
         showAdvisor &&
         advice &&
         matchedRows.length > 0
@@ -134,7 +154,9 @@
     </div>
 
     <!-- Aligned per-row price & gilded rune cards -->
-    <template v-if="config.enabled && !isCalibrating && matchedRows.length > 0">
+    <template
+      v-if="config.enabled && !isCalibrating && !isScanning && matchedRows.length > 0"
+    >
       <div
         v-for="row in matchedRows"
         :key="row.id"
@@ -385,10 +407,12 @@ watch(
 watch(
   () => props.config.enabled,
   (enabled) => {
-    const desired = enabled ? "show" : "hide";
-    if (props.config.wmWants !== desired) {
-      if (enabled) wm.show(props.config.wmId);
-      else wm.hide(props.config.wmId);
+    if (!isCalibrating.value) {
+      const desired = enabled ? "show" : "hide";
+      if (props.config.wmWants !== desired) {
+        if (enabled) wm.show(props.config.wmId);
+        else wm.hide(props.config.wmId);
+      }
     }
     if (!enabled) {
       lastScan.value = null;
@@ -414,6 +438,11 @@ Host.onEvent("MAIN->OVERLAY::expedition-result", (result) => {
       showNotice(result.error, 3500);
     }
     lastScan.value = null;
+    return;
+  }
+  if (result.scanning) {
+    lastScan.value = result;
+    ensureReady();
     return;
   }
   if (!result.panelOpen || result.rows.length === 0) {
@@ -456,12 +485,16 @@ Host.onEvent("MAIN->CLIENT::widget-action", (e) => {
   }
 });
 
+const isScanning = computed(() => Boolean(lastScan.value?.scanning));
+
 const matchedRows = computed<MatchedExpeditionRow[]>(() => {
   // Re-evaluate automatically whenever poe.ninja refreshes prices
   const _version = poeninja.dbVersion.value;
   if (_version < 0) return [];
   const scan = lastScan.value;
-  if (!scan || !scan.panelOpen || scan.rows.length === 0) return [];
+  if (!scan || scan.scanning || !scan.panelOpen || scan.rows.length === 0) {
+    return [];
+  }
   return matchExpeditionRows(
     scan.rows,
     poeninja.getPriceIndex(),
@@ -490,9 +523,13 @@ const bannerCenterY = computed(() => {
   return Math.max(0.03, first.centerY - Math.max(0.032, pitch));
 });
 
+const spinnerCenterY = computed(() => {
+  return Math.max(0.06, Math.min(0.85, lastScan.value?.headerCenterY ?? 0.14));
+});
+
 const panelRightX = computed(() => {
   const x = lastScan.value?.panelRightX ?? 0.34;
-  return Math.min(0.75, Math.max(0.15, x));
+  return Math.min(0.85, Math.max(0.04, x));
 });
 
 const activeHotkeyHint = computed(() => {

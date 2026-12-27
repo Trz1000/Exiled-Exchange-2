@@ -16,11 +16,17 @@ import {
 } from "@/web/expedition-overlay/expedition-matcher";
 import type * as ConfigModule from "@/web/Config";
 import {
+  analyzeParchmentCrop,
   computeCaptureRect,
+  computeInteriorStripHash,
   cropBgraWithHash,
+  detectLeftPillarboxOffset,
   detectRowGildedTiles,
   downscaleBgraIfNeeded,
   encodeTopDownBgraBmp,
+  estimatePanelLayout,
+  findParchmentRightEdge,
+  hasDarkTooltipOcclusion,
   hasParchmentPanel,
   isLineOnParchment,
 } from "../../../main/src/expedition/pixel-analysis";
@@ -672,5 +678,179 @@ describe("expedition pixel analysis (main-process image helpers)", () => {
     expect(res.centerY).toBeCloseTo(41 + 14 * 0.45, 3);
     // Slots 1 & 2 gilded; slot 0 plain and slot 3 interior-gold Opulent NOT gilded!
     expect(res.gildedIndices).toEqual([1, 2]);
+  });
+
+  it("detects 32:9+ black pillarbox offset and skips it in auto capture rect", () => {
+    const w = 1000;
+    const h = 300; // 3.33:1 > 2.15:1
+    const bgra = Buffer.alloc(w * h * 4, 0);
+    // Fill active viewport starting at x=200 with non-black scene pixels
+    for (let y = 0; y < h; y++) {
+      for (let x = 200; x < 800; x++) {
+        const off = (y * w + x) * 4;
+        bgra[off] = 40;
+        bgra[off + 1] = 50;
+        bgra[off + 2] = 60;
+        bgra[off + 3] = 255;
+      }
+    }
+    const pillar = detectLeftPillarboxOffset(bgra, w, h);
+    expect(pillar).toBe(200);
+    const rect = computeCaptureRect(w, h, null, pillar);
+    expect(rect.x).toBe(200);
+    expect(rect.width).toBe(Math.round(h * 0.6));
+
+    // Normal 16:9 stays at 0 without scanning
+    expect(detectLeftPillarboxOffset(Buffer.alloc(640 * 360 * 4, 0), 640, 360)).toBe(0);
+    // All-black 32:9 frame returns 0 instead of offsetting blindly
+    expect(detectLeftPillarboxOffset(Buffer.alloc(w * h * 4, 0), w, h)).toBe(0);
+  });
+
+  it("passes HDR-ivory and short upper-panel crops while flagging all-black captures", () => {
+    const w = 200;
+    const h = 200;
+
+    // All-black frame (e.g., fullscreen exclusive / protected capture failure)
+    const black = Buffer.alloc(w * h * 4, 0);
+    const blackStats = analyzeParchmentCrop(black, w, h);
+    expect(blackStats.allBlack).toBe(true);
+    expect(hasParchmentPanel(black, w, h)).toBe(false);
+
+    // HDR-clipped ivory parchment with a small warm strip (>= 4% warm)
+    const hdr = Buffer.alloc(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const off = (y * w + x) * 4;
+        if (y < 60) {
+          // warm tan header accent
+          hdr[off] = 175;
+          hdr[off + 1] = 205;
+          hdr[off + 2] = 225;
+        } else {
+          // bright HDR ivory (R-B = 8, low saturation)
+          hdr[off] = 238;
+          hdr[off + 1] = 242;
+          hdr[off + 2] = 246;
+        }
+        hdr[off + 3] = 255;
+      }
+    }
+    const hdrStats = analyzeParchmentCrop(hdr, w, h);
+    expect(hdrStats.hdrIvoryRatio).toBeGreaterThan(0.5);
+    expect(hasParchmentPanel(hdr, w, h)).toBe(true);
+    expect(
+      isLineOnParchment(hdr, w, h, {
+        text: "1x Greater Orb of Augmentation",
+        x: 30,
+        y: 120,
+        width: 120,
+        height: 14,
+      }),
+    ).toBe(true);
+
+    // Short 2-row panel only in upper half (overall warm < 16% if dark below, upperWarm >= 24%)
+    const shortPanel = Buffer.alloc(w * h * 4, 20);
+    for (let y = 25; y <= 65; y++) {
+      for (let x = 20; x <= 160; x++) {
+        const off = (y * w + x) * 4;
+        shortPanel[off] = 170;
+        shortPanel[off + 1] = 195;
+        shortPanel[off + 2] = 210;
+        shortPanel[off + 3] = 255;
+      }
+    }
+    const shortStats = analyzeParchmentCrop(shortPanel, w, h);
+    expect(shortStats.upperWarmRatio).toBeGreaterThanOrEqual(0.24);
+    expect(hasParchmentPanel(shortPanel, w, h, 0.25)).toBe(true);
+  });
+
+  it("detects dark hover tooltips and ignores shimmer outside the interior strip hash", () => {
+    const w = 400;
+    const h = 200;
+    const bgra = Buffer.alloc(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      bgra[i * 4] = 165;
+      bgra[i * 4 + 1] = 185;
+      bgra[i * 4 + 2] = 200;
+      bgra[i * 4 + 3] = 255;
+    }
+
+    const hashA = computeInteriorStripHash(bgra, w, h, 40, 40, 300, 140);
+    // Modify pixels strictly outside the strip bounds
+    for (let y = 0; y < 20; y++) {
+      for (let x = 330; x < w; x++) {
+        const off = (y * w + x) * 4;
+        bgra[off] = 10;
+        bgra[off + 1] = 250;
+        bgra[off + 2] = 10;
+      }
+    }
+    expect(computeInteriorStripHash(bgra, w, h, 40, 40, 300, 140)).toBe(hashA);
+    expect(
+      hasDarkTooltipOcclusion(bgra, w, h, 40, 300, [60, 110], 50),
+    ).toBe(false);
+
+    // Draw a dark hover tooltip across row 1 center (y=50..70, x=120..240)
+    for (let y = 50; y <= 70; y++) {
+      for (let x = 120; x <= 240; x++) {
+        const off = (y * w + x) * 4;
+        bgra[off] = 18;
+        bgra[off + 1] = 18;
+        bgra[off + 2] = 20;
+      }
+    }
+    expect(
+      hasDarkTooltipOcclusion(bgra, w, h, 40, 300, [60, 110], 50),
+    ).toBe(true);
+    expect(computeInteriorStripHash(bgra, w, h, 40, 40, 300, 140)).not.toBe(
+      hashA,
+    );
+  });
+
+  it("stabilizes stripLeft (lower quartile) and anchors panelRightX to stripRight + rowPitch * 1.03", () => {
+    const w = 520;
+    const h = 520; // realistic ratio so rowPitch=60 < 14% of crop height
+    const bgra = Buffer.alloc(w * h * 4);
+    const setPx = (x: number, y: number, r: number, g: number, b: number) => {
+      const off = (y * w + x) * 4;
+      bgra[off] = b;
+      bgra[off + 1] = g;
+      bgra[off + 2] = r;
+      bgra[off + 3] = 255;
+    };
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) setPx(x, y, 22, 24, 26);
+    }
+
+    // Cream reward strips from x=50..380 on 4 rows spaced by 60px
+    const rowCenters = [50, 110, 170, 230];
+    for (let idx = 0; idx < rowCenters.length; idx++) {
+      const cy = rowCenters[idx];
+      const leftEdge = idx === 3 ? 62 : 50; // simulate 1 partially occluded row
+      for (let y = cy - 22; y <= cy + 22; y++) {
+        for (let x = leftEdge; x <= 380; x++) setPx(x, y, 192, 180, 160);
+      }
+    }
+
+    // Add warm brown world rock further right (x=450..500) that must NOT pull panelRightX
+    for (let y = 0; y < h; y++) {
+      for (let x = 450; x <= 500; x++) setPx(x, y, 110, 90, 68);
+    }
+
+    const lines = rowCenters.map((cy, i) => ({
+      text: `1x Reward Row ${i}`,
+      x: 190,
+      y: cy - 8,
+      width: 170,
+      height: 16,
+    }));
+
+    const layout = estimatePanelLayout(bgra, w, h, lines);
+    expect(layout.stripLeft).toBe(50);
+    expect(layout.rowPitch).toBe(60);
+
+    const rightEdge = findParchmentRightEdge(bgra, w, h, lines, layout.rowPitch);
+    expect(rightEdge).toBe(Math.round(380 + 60 * 1.03));
   });
 });

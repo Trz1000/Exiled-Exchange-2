@@ -303,9 +303,11 @@ function openRegionCalibrator() {
   // Activate calibrator strictly on the live widget without committing unsaved Settings edits.
   const liveWidget = wm.widgets.value.find(
     (w) => w.wmType === "expedition-overlay",
-  );
+  ) as ExpeditionOverlayWidget | undefined;
   if (!liveWidget) return;
 
+  liveWidget.enabled = widget.value.enabled;
+  liveWidget.mode = widget.value.mode;
   wm.setFlag(liveWidget.wmId, "expedition::calibrating", true);
   wm.show(liveWidget.wmId);
 

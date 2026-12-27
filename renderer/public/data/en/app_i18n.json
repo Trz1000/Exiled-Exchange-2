@@ -559,6 +559,7 @@
     "best": "Best",
     "status_label": "Expedition",
     "scan_now": "Scan",
+    "scanning": "Scanning...",
     "turn_off": "Off",
     "no_panel_found": "No Expedition Remnant panel detected",
     "capture_region": "Capture Region",

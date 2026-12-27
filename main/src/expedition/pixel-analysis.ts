@@ -28,6 +28,61 @@ export interface PanelLayoutMetrics {
   rowPitch: number;
 }
 
+export interface ParchmentCropAnalysis {
+  warmRatio: number;
+  upperWarmRatio: number;
+  hdrIvoryRatio: number;
+  allBlack: boolean;
+  meanR: number;
+  meanG: number;
+  meanB: number;
+}
+
+/**
+ * Detects a pure-black left pillarbox bar on super-ultrawide (>21:9 / 32:9+) displays
+ * where PoE 2 renders centered with black sidebars. Returns 0 for normal aspect ratios.
+ */
+export function detectLeftPillarboxOffset(
+  fullBgra: Buffer,
+  fullWidth: number,
+  fullHeight: number,
+): number {
+  const safeW = Math.floor(fullWidth);
+  const safeH = Math.floor(fullHeight);
+  if (safeW < 64 || safeH < 64 || safeW <= safeH * 2.15) return 0;
+
+  const maxScanX = Math.floor((safeW - safeH * 1.7) / 2);
+  if (maxScanX <= 0) return 0;
+
+  const stride = safeW * 4;
+  const sampleYs: number[] = [];
+  const sampleCount = 12;
+  for (let i = 0; i < sampleCount; i++) {
+    const t = 0.15 + (0.7 * i) / (sampleCount - 1);
+    sampleYs.push(clampInt(Math.round(safeH * t), 0, safeH - 1));
+  }
+
+  for (let x = 0; x <= maxScanX; x += 4) {
+    let anyNonBlack = false;
+    for (const y of sampleYs) {
+      const off = y * stride + x * 4;
+      if (
+        fullBgra[off] > 5 ||
+        fullBgra[off + 1] > 5 ||
+        fullBgra[off + 2] > 5
+      ) {
+        anyNonBlack = true;
+        break;
+      }
+    }
+    if (anyNonBlack) {
+      return x;
+    }
+  }
+
+  return 0;
+}
+
 /**
  * Computes the pixel capture rectangle for PoE 2's left-anchored Runeshape Combinations panel.
  * Scales proportionally with game window height so 16:9, 16:10, 21:9, and 32:9 screens all work
@@ -37,6 +92,7 @@ export function computeCaptureRect(
   gameWidth: number,
   gameHeight: number,
   customRegion: ExpeditionCaptureRegion | null,
+  pillarLeftX = 0,
 ): PixelRect {
   const safeW = Math.max(1, Math.floor(gameWidth));
   const safeH = Math.max(1, Math.floor(gameHeight));
@@ -55,11 +111,12 @@ export function computeCaptureRect(
     return { x, y, width, height };
   }
 
-  // Left parchment book scales with viewport height (~58% of height wide, top ~3%..91%).
+  // Left parchment book scales with viewport height (~60% of height wide, top ~3%..91%).
+  const x = clampInt(Math.round(pillarLeftX), 0, Math.max(0, safeW - 32));
   const y = clampInt(Math.round(safeH * 0.03), 0, safeH - 1);
   const height = clampInt(Math.round(safeH * 0.88), 32, safeH - y);
-  const width = clampInt(Math.round(safeH * 0.6), 32, safeW);
-  return { x: 0, y, width, height };
+  const width = clampInt(Math.round(safeH * 0.6), 32, safeW - x);
+  return { x, y, width, height };
 }
 
 /**
@@ -86,24 +143,110 @@ export function cropBgraWithHash(
     fullBgra.copy(out, row * dstStride, srcStart, srcStart + dstStride);
   }
 
-  // Sample a coarse grid (~60x45 points) with 4-bit color quantization for sub-ms change detection.
-  const stepX = Math.max(2, Math.floor(width / 64));
-  const stepY = Math.max(2, Math.floor(height / 48));
+  // Sample the interior book area (skipping top buff icons and right-side world animation)
+  // with 3-bit color quantization to tolerate subtle background shimmer.
+  const xStart = Math.floor(width * 0.06);
+  const xEnd = Math.floor(width * 0.78);
+  const yStart = Math.floor(height * 0.13);
+  const yEnd = Math.floor(height * 0.84);
+  const spanX = Math.max(1, xEnd - xStart);
+  const spanY = Math.max(1, yEnd - yStart);
+  const stepX = Math.max(2, Math.floor(spanX / 64));
+  const stepY = Math.max(2, Math.floor(spanY / 48));
   let hash = 0x811c9dc5;
-  for (let y = 0; y < height; y += stepY) {
+  for (let y = yStart; y < yEnd; y += stepY) {
     const rowOff = y * dstStride;
-    for (let x = 0; x < width; x += stepX) {
+    for (let x = xStart; x < xEnd; x += stepX) {
       const off = rowOff + x * 4;
-      const b = out[off] >> 4;
-      const g = out[off + 1] >> 4;
-      const r = out[off + 2] >> 4;
-      const packed = (r << 8) | (g << 4) | b;
+      const b = out[off] >> 5;
+      const g = out[off + 1] >> 5;
+      const r = out[off + 2] >> 5;
+      const packed = (r << 6) | (g << 3) | b;
       hash ^= packed;
       hash = Math.imul(hash, 0x01000193) >>> 0;
     }
   }
 
   return { data: out, width, height, hash };
+}
+
+/**
+ * Computes a fast FNV-1a hash restricted to the parchment reward strip bounds (ignoring
+ * outside world animations, buffs, and panel border shimmer).
+ */
+export function computeInteriorStripHash(
+  cropBgra: Buffer,
+  width: number,
+  height: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): number {
+  const safeX0 = clampInt(Math.floor(x0), 0, Math.max(0, width - 1));
+  const safeY0 = clampInt(Math.floor(y0), 0, Math.max(0, height - 1));
+  const safeX1 = clampInt(Math.ceil(x1), safeX0, Math.max(0, width - 1));
+  const safeY1 = clampInt(Math.ceil(y1), safeY0, Math.max(0, height - 1));
+  const stride = width * 4;
+  const stepX = Math.max(2, Math.floor((safeX1 - safeX0) / 48));
+  const stepY = Math.max(2, Math.floor((safeY1 - safeY0) / 36));
+  let hash = 0x811c9dc5;
+  for (let y = safeY0; y <= safeY1; y += stepY) {
+    const rowOff = y * stride;
+    for (let x = safeX0; x <= safeX1; x += stepX) {
+      const off = rowOff + x * 4;
+      const b = cropBgra[off] >> 5;
+      const g = cropBgra[off + 1] >> 5;
+      const r = cropBgra[off + 2] >> 5;
+      const packed = (r << 6) | (g << 3) | b;
+      hash ^= packed;
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+  }
+  return hash;
+}
+
+/**
+ * Detects whether a dark item/rune hover tooltip is occluding any parchment reward row,
+ * so the scanner avoids re-running OCR into corrupted/shifted text or slot bounds.
+ */
+export function hasDarkTooltipOcclusion(
+  cropBgra: Buffer,
+  width: number,
+  height: number,
+  stripLeft: number,
+  stripRight: number,
+  rowCentersY: readonly number[],
+  rowPitch: number,
+): boolean {
+  const x0 = clampInt(Math.floor(stripLeft), 0, Math.max(0, width - 1));
+  const x1 = clampInt(Math.ceil(stripRight), x0, Math.max(0, width - 1));
+  const minRun = Math.max(48, Math.round(rowPitch * 1.1));
+  if (x1 - x0 + 1 < minRun) return false;
+
+  const stride = width * 4;
+  for (const cy of rowCentersY) {
+    const y0 = clampInt(Math.round(cy - 4), 0, height - 1);
+    const y1 = clampInt(Math.round(cy + 4), y0, height - 1);
+    const bandH = y1 - y0 + 1;
+    let run = 0;
+    for (let x = x0; x <= x1; x++) {
+      let dark = 0;
+      for (let y = y0; y <= y1; y++) {
+        const off = y * stride + x * 4;
+        const lum =
+          (cropBgra[off + 2] * 3 + cropBgra[off + 1] * 6 + cropBgra[off]) / 10;
+        if (lum < 68) dark++;
+      }
+      if (dark / bandH >= 0.6) {
+        run++;
+        if (run >= minRun) return true;
+      } else {
+        run = 0;
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -120,6 +263,21 @@ export function isParchmentPixel(b: number, g: number, r: number): boolean {
   if (gb < 4 || rg > 54) return false;
   const sat = rb / r;
   return sat >= 0.05 && sat <= 0.5;
+}
+
+/**
+ * Checks whether a BGRA pixel matches HDR-clipped cream/ivory parchment where Windows GDI
+ * BitBlt pushes bright parchment close to white (low R-B saturation).
+ */
+export function isHdrIvoryPixel(b: number, g: number, r: number): boolean {
+  return (
+    r >= 215 &&
+    g >= 208 &&
+    b >= 190 &&
+    r >= g &&
+    g >= b - 2 &&
+    r - b <= 45
+  );
 }
 
 /**
@@ -144,41 +302,106 @@ export function isGildedGoldPixel(b: number, g: number, r: number): boolean {
 }
 
 /**
- * Fast sub-millisecond pre-gate for auto-polling mode.
- * Returns true only when a substantial warm parchment panel is present in the captured crop,
- * preventing WinRT OCR from ever running during normal combat/mapping.
+ * Computes parchment & brightness diagnostics over the crop interior so auto-detect can
+ * handle short 2-3 row panels, HDR-clipped parchment, and surface black/failed captures.
  */
-export function hasParchmentPanel(
+export function analyzeParchmentCrop(
   cropBgra: Buffer,
   width: number,
   height: number,
-  minWarmRatio = 0.2,
-): boolean {
-  if (width < 40 || height < 40) return false;
+): ParchmentCropAnalysis {
+  if (width < 40 || height < 40) {
+    return {
+      warmRatio: 0,
+      upperWarmRatio: 0,
+      hdrIvoryRatio: 0,
+      allBlack: false,
+      meanR: 0,
+      meanG: 0,
+      meanB: 0,
+    };
+  }
   const stride = width * 4;
   // Focus on the interior region where the parchment book sits (skipping thin outer margins).
   const xStart = Math.floor(width * 0.05);
   const xEnd = Math.floor(width * 0.85);
   const yStart = Math.floor(height * 0.08);
   const yEnd = Math.floor(height * 0.82);
+  const upperYStart = Math.floor(height * 0.1);
+  const upperYEnd = Math.floor(height * 0.48);
 
   const stepX = Math.max(4, Math.floor((xEnd - xStart) / 36));
   const stepY = Math.max(4, Math.floor((yEnd - yStart) / 36));
 
   let total = 0;
   let warm = 0;
+  let hdrIvory = 0;
+  let upperTotal = 0;
+  let upperWarm = 0;
+  let nonBlack = 0;
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+
   for (let y = yStart; y < yEnd; y += stepY) {
     const rowOff = y * stride;
+    const inUpper = y >= upperYStart && y <= upperYEnd;
     for (let x = xStart; x < xEnd; x += stepX) {
       const off = rowOff + x * 4;
+      const b = cropBgra[off];
+      const g = cropBgra[off + 1];
+      const r = cropBgra[off + 2];
       total++;
-      if (isParchmentPixel(cropBgra[off], cropBgra[off + 1], cropBgra[off + 2])) {
+      sumR += r;
+      sumG += g;
+      sumB += b;
+      if (r > 5 || g > 5 || b > 5) nonBlack++;
+      const isWarm = isParchmentPixel(b, g, r);
+      if (isWarm) {
         warm++;
+      } else if (isHdrIvoryPixel(b, g, r)) {
+        hdrIvory++;
+      }
+      if (inUpper) {
+        upperTotal++;
+        if (isWarm) upperWarm++;
       }
     }
   }
 
-  return total > 0 && warm / total >= minWarmRatio;
+  return {
+    warmRatio: total > 0 ? warm / total : 0,
+    upperWarmRatio: upperTotal > 0 ? upperWarm / upperTotal : 0,
+    hdrIvoryRatio: total > 0 ? hdrIvory / total : 0,
+    allBlack: total > 0 && nonBlack === 0,
+    meanR: total > 0 ? Math.round(sumR / total) : 0,
+    meanG: total > 0 ? Math.round(sumG / total) : 0,
+    meanB: total > 0 ? Math.round(sumB / total) : 0,
+  };
+}
+
+/**
+ * Fast sub-millisecond pre-gate for auto-polling mode.
+ * Returns true only when a substantial warm or HDR-ivory parchment panel is present in the
+ * captured crop, preventing WinRT OCR from ever running during normal combat/mapping.
+ */
+export function hasParchmentPanel(
+  cropBgra: Buffer,
+  width: number,
+  height: number,
+  minWarmRatio = 0.16,
+): boolean {
+  const analysis = analyzeParchmentCrop(cropBgra, width, height);
+  if (analysis.allBlack) return false;
+  if (analysis.warmRatio >= minWarmRatio) return true;
+  if (analysis.upperWarmRatio >= 0.24) return true;
+  if (
+    analysis.warmRatio + analysis.hdrIvoryRatio >= minWarmRatio &&
+    analysis.warmRatio >= 0.04
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -246,55 +469,94 @@ export function encodeTopDownBgraBmp(
 }
 
 /**
- * Measures the right visual edge of the parchment book panel inside the crop
- * so overlay cards align cleanly right beside the book border across all aspect ratios.
+ * Measures the right visual edge of the parchment book panel inside the crop by locating
+ * the right edge of the cream/ivory reward strips (`stripRight`) on text-free upper-inner
+ * bands and offsetting cleanly by `rowPitch * 1.03` to the outer book border.
  */
 export function findParchmentRightEdge(
   cropBgra: Buffer,
   width: number,
   height: number,
   lines: OcrLineBox[],
+  rowPitch?: number,
 ): number {
   if (lines.length === 0) return Math.round(width * 0.85);
   const stride = width * 4;
   const maxTextRight = Math.max(...lines.map((l) => l.x + l.width));
 
-  // Scan rightwards from maxTextRight across the y-centers of detected lines until parchment ends.
-  const scanStart = clampInt(Math.round(maxTextRight + 4), 0, width - 1);
-  const scanLimit = Math.min(width - 1, Math.round(maxTextRight + width * 0.22));
-  const sampleYs = lines
-    .slice(0, 8)
-    .map((l) => clampInt(Math.round(l.y + l.height * 0.5), 0, height - 1));
-
-  let lastWarmX = scanStart;
-  let consecutiveDark = 0;
-  for (let x = scanStart; x <= scanLimit; x++) {
-    let warmCount = 0;
-    for (const y of sampleYs) {
-      const off = y * stride + x * 4;
-      const b = cropBgra[off];
-      const g = cropBgra[off + 1];
-      const r = cropBgra[off + 2];
-      // Include the slightly darker tan/brown book frame edge as still part of the panel.
-      if (isParchmentPixel(b, g, r) || (r >= 78 && r > b + 12 && g >= b + 6)) {
-        warmCount++;
-      }
+  let resolvedPitch = rowPitch;
+  if (resolvedPitch === undefined || !Number.isFinite(resolvedPitch)) {
+    const centers = lines.map((l) => l.y + l.height * 0.5).sort((a, b) => a - b);
+    const deltas: number[] = [];
+    const maxSingleRowGap = Math.max(24, height * 0.14);
+    for (let i = 1; i < centers.length; i++) {
+      const d = centers[i] - centers[i - 1];
+      if (d >= 16 && d <= maxSingleRowGap) deltas.push(d);
     }
-    if (warmCount >= Math.max(1, Math.ceil(sampleYs.length * 0.35))) {
-      lastWarmX = x;
-      consecutiveDark = 0;
+    if (deltas.length > 0) {
+      deltas.sort((a, b) => a - b);
+      resolvedPitch = deltas[Math.floor(deltas.length / 2)];
     } else {
-      consecutiveDark++;
-      if (consecutiveDark >= 10) break;
+      const avgH =
+        lines.reduce((sum, l) => sum + l.height, 0) / lines.length;
+      resolvedPitch = Math.max(24, Math.round(avgH * 2.55));
     }
   }
 
-  return Math.min(width - 1, lastWarmX + 6);
+  // Sample the text-free upper-inner strip band plus mid-band across the top rows
+  // so dark glyph strokes and hover highlights do not prematurely stop the scan.
+  const scanStart = clampInt(Math.round(maxTextRight + 2), 0, width - 1);
+  const scanLimit = Math.min(width - 1, Math.round(maxTextRight + width * 0.25));
+  const topLines = lines.slice(0, 8);
+  const upperYs = topLines.map((l) =>
+    clampInt(
+      Math.round(l.y - Math.max(2, l.height * 0.18)),
+      0,
+      height - 1,
+    ),
+  );
+  const midYs = topLines.map((l) =>
+    clampInt(Math.round(l.y + l.height * 0.5), 0, height - 1),
+  );
+
+  let stripRight = scanStart;
+  let consecutiveNonStrip = 0;
+  for (let x = scanStart; x <= scanLimit; x++) {
+    let stripHits = 0;
+    for (let i = 0; i < topLines.length; i++) {
+      const offU = upperYs[i] * stride + x * 4;
+      const bU = cropBgra[offU];
+      const gU = cropBgra[offU + 1];
+      const rU = cropBgra[offU + 2];
+      const lumU = (rU * 3 + gU * 6 + bU) / 10;
+      const upperMatch =
+        lumU >= 135 && (isParchmentPixel(bU, gU, rU) || isHdrIvoryPixel(bU, gU, rU));
+
+      const offM = midYs[i] * stride + x * 4;
+      const bM = cropBgra[offM];
+      const gM = cropBgra[offM + 1];
+      const rM = cropBgra[offM + 2];
+      const lumM = (rM * 3 + gM * 6 + bM) / 10;
+      const midMatch =
+        lumM >= 135 && (isParchmentPixel(bM, gM, rM) || isHdrIvoryPixel(bM, gM, rM));
+
+      if (upperMatch || midMatch) stripHits++;
+    }
+    if (stripHits >= Math.max(1, Math.ceil(topLines.length * 0.35))) {
+      stripRight = x;
+      consecutiveNonStrip = 0;
+    } else {
+      consecutiveNonStrip++;
+      if (consecutiveNonStrip >= 5) break;
+    }
+  }
+
+  return Math.min(width - 1, Math.round(stripRight + resolvedPitch * 1.03));
 }
 
 /**
- * Checks whether an OCR line sits inside a warm parchment reward strip (filters out stray
- * HUD labels like "Reserved" / "Life" below the Runeshape Combinations book).
+ * Checks whether an OCR line sits inside a warm parchment or HDR-ivory reward strip (filters
+ * out stray HUD labels like "Reserved" / "Life" below the Runeshape Combinations book).
  */
 export function isLineOnParchment(
   cropBgra: Buffer,
@@ -318,8 +580,11 @@ export function isLineOnParchment(
     for (let i = 0; i < samples; i++) {
       const x = Math.round(x0 + ((x1 - x0) * i) / (samples - 1));
       const off = rowOff + x * 4;
+      const b = cropBgra[off];
+      const g = cropBgra[off + 1];
+      const r = cropBgra[off + 2];
       total++;
-      if (isParchmentPixel(cropBgra[off], cropBgra[off + 1], cropBgra[off + 2])) {
+      if (isParchmentPixel(b, g, r) || isHdrIvoryPixel(b, g, r)) {
         warm++;
       }
     }
@@ -396,7 +661,7 @@ export function estimatePanelLayout(
   leftEdges.sort((a, b) => a - b);
   const stripLeft =
     leftEdges.length > 0
-      ? leftEdges[Math.floor(leftEdges.length / 2)]
+      ? leftEdges[Math.floor((leftEdges.length - 1) * 0.25)]
       : Math.round(width * 0.08);
 
   return { stripLeft, rowPitch };

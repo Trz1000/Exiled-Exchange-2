@@ -69,6 +69,8 @@ export interface ExpeditionOcrRow {
 export interface ExpeditionScanResult {
   panelOpen: boolean;
   manual: boolean;
+  /** True while OCR is actively running (hide stale cards and show spinner) */
+  scanning?: boolean;
   /** Normalized 0..1 right edge of the parchment panel */
   panelRightX: number;
   /** Normalized 0..1 vertical center for the header/advisor banner above Row 1 */

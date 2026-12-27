@@ -13,6 +13,7 @@ import {
   isGenericUnpricedReward,
   matchExpeditionRows,
   parseRewardLine,
+  resolveEffectiveQty,
 } from "@/web/expedition-overlay/expedition-matcher";
 import type * as ConfigModule from "@/web/Config";
 import {
@@ -164,6 +165,20 @@ const SAMPLE_PRICES: PriceIndexEntry[] = [
     primaryValue: 0.08, // 2 c each
     url: "https://poe.ninja/poe2/economy/test/currency",
   },
+  {
+    name: "Masterwork Rune",
+    normalizedName: "masterwork rune",
+    ns: "ITEM",
+    primaryValue: 0.43, // ~10.75 c (10x would wrongly show 4.3 div)
+    url: "https://poe.ninja/poe2/economy/test/runes",
+  },
+  {
+    name: "Greater Chaos Orb",
+    normalizedName: "greater chaos orb",
+    ns: "ITEM",
+    primaryValue: 0.12, // 3 c each
+    url: "https://poe.ninja/poe2/economy/test/currency",
+  },
 ];
 
 function makeOcrRow(
@@ -225,6 +240,12 @@ describe("expedition overlay - dataset & parsing", () => {
     expect(parseRewardLine("1Ox Chaos Orb")).toMatchObject({
       qty: 10,
       hasExplicitQty: true,
+      name: "Chaos Orb",
+    });
+    // Lowercase 'o' speck artifact must NOT decode to '0' (10x)
+    expect(parseRewardLine("1ox Chaos Orb")).toMatchObject({
+      qty: 1,
+      hasExplicitQty: false,
       name: "Chaos Orb",
     });
     expect(parseRewardLine("3xDivine Orb")).toMatchObject({
@@ -311,9 +332,10 @@ describe("expedition overlay - pricing, smart currency & gilded rune matching", 
     expect(matched[1].gildedRunes.map((r) => r.name)).toEqual(["Power"]);
     expect(matched[1].gildedRunes[0].rating).toBe("great");
 
-    // Row 2: 3x Ancient Rune of Detonation -> 3 * 2c = 6 c, gilded Opulent
+    // Row 2: Ancient Rune of Detonation only has qty=1 in PoE2DB -> snaps 3x -> 1x (2 c), gilded Opulent
+    expect(matched[2].qty).toBe(1);
     expect(matched[2].price?.currency).toBe("chaos");
-    expect(matched[2].formattedAmount).toBe("6");
+    expect(matched[2].formattedAmount).toBe("2");
     expect(matched[2].gildedRunes.map((r) => r.name)).toEqual(["Opulent"]);
     expect(matched[2].gildedRunes[0].tier).toBe("gold");
 
@@ -386,6 +408,43 @@ describe("expedition overlay - pricing, smart currency & gilded rune matching", 
     expect(matched[3].qty).toBe(3);
     expect(matched[3].price?.currency).toBe("chaos");
     expect(matched[3].formattedAmount).toBe("6");
+  });
+
+  it("snaps bogus OCR stack prefixes to valid PoE2DB recipe quantities", () => {
+    // Masterwork Rune only exists as qty=1; "10x"/"1Ox" must NEVER multiply to 4.3 div
+    const masterworkMatched = matchExpeditionRows(
+      [
+        makeOcrRow("10x Masterwork Rune", 0, []),
+        makeOcrRow("1Ox Masterwork Rune", 1, []),
+        makeOcrRow("10x Chaos Orb", 2, []),
+        makeOcrRow("1Ox Divine Orb", 3, []),
+        makeOcrRow("13x Greater Chaos Orb", 4, []),
+        makeOcrRow("10x Exalted Orb", 5, []),
+      ],
+      SAMPLE_PRICES,
+      dataset,
+      SAMPLE_RATES,
+    );
+    expect(masterworkMatched).toHaveLength(6);
+
+    // Masterwork Rune stays qty=1 (~11 c, not 4.3 div)
+    expect(masterworkMatched[0].qty).toBe(1);
+    expect(masterworkMatched[0].price?.currency).toBe("chaos");
+    expect(masterworkMatched[1].qty).toBe(1);
+    expect(masterworkMatched[1].price?.currency).toBe("chaos");
+
+    // Legitimate 10x stacks for Chaos Orb & Divine Orb remain qty=10
+    expect(masterworkMatched[2].qty).toBe(10);
+    expect(masterworkMatched[3].qty).toBe(10);
+
+    // Multi-qty snapping via stripped digits: 13x Greater Chaos Orb -> 3, 10x Exalted Orb -> 1
+    expect(masterworkMatched[4].qty).toBe(3);
+    expect(masterworkMatched[5].qty).toBe(1);
+
+    // Direct resolveEffectiveQty verification
+    const parsedGc = parseRewardLine("13x Greater Chaos Orb")!;
+    const gcRecipe = dataset.byNormName.get("greater chaos orb")![0];
+    expect(resolveEffectiveQty(parsedGc, gcRecipe, dataset)).toBe(3);
   });
 
   it("advises Take Opulent, Reroll, Keep Best, and High-Slot Caution intelligently", () => {

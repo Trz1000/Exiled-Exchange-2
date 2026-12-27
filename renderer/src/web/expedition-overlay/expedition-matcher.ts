@@ -84,7 +84,7 @@ const GREAT_RUNE_PRIORITY: Record<string, number> = {
 function decodeOcrQtyToken(raw: string): number | null {
   const digits = raw
     .replace(/[Il|!]/g, "1")
-    .replace(/[Oo]/g, "0")
+    .replace(/O/g, "0")
     .replace(/[Zz]/g, "2")
     .replace(/[Ss]/g, "5");
   if (!/^\d{1,3}$/.test(digits)) return null;
@@ -131,6 +131,9 @@ export function parseRewardLine(rawText: string): ParsedRewardLine | null {
     if (parsedQty !== null) {
       qty = parsedQty;
       hasExplicitQty = true;
+      text = leadMatch[2].trim();
+    } else if (leadQtySpaced) {
+      // Drop unrecognized OCR stack-prefix artifacts (e.g. "1ox Chaos Orb") without applying 10x
       text = leadMatch[2].trim();
     }
   } else {
@@ -185,6 +188,65 @@ export function formatCompactAmount(price: CurrencyValue): string {
   return rounded.toString();
 }
 
+/**
+ * Resolves the effective reward stack quantity by cross-checking OCR'd quantities against
+ * the known PoE2DB recipe stack sizes for the matched reward (preventing OCR prefix misreads
+ * like "1Ox Masterwork Rune" from multiplying single-item rewards by 10x).
+ */
+export function resolveEffectiveQty(
+  parsed: ParsedRewardLine,
+  recipeMatch: IndexedRecipe | null,
+  dataset: ExpeditionDatasetIndex | null,
+): number {
+  if (!recipeMatch || !dataset) {
+    return parsed.qty;
+  }
+
+  const byBase = dataset.byNormBaseName.get(recipeMatch.normBaseName) ?? [];
+  const byName = dataset.byNormName.get(recipeMatch.normName) ?? [];
+  const sourceList = byBase.length > 0 ? byBase : byName;
+  const validQtys = Array.from(new Set(sourceList.map((r) => r.recipe.qty)));
+
+  // If OCR omitted the leading stack multiplier on a recipe that only exists with qty > 1
+  // (e.g. "Perfect Chaos Orb" where the sole recipe grants 3x), apply the recipe's qty.
+  if (!parsed.hasExplicitQty) {
+    if (byName.length === 1 && recipeMatch.recipe.qty > 1) {
+      return recipeMatch.recipe.qty;
+    }
+    return 1;
+  }
+
+  if (validQtys.length === 0 || validQtys.includes(parsed.qty)) {
+    return parsed.qty;
+  }
+
+  if (validQtys.length === 1) {
+    return validQtys[0];
+  }
+
+  // Prefer the ones digit first (handles leading stray glyph like "13x" -> 3), then tens digit
+  // (handles trailing stray "0" like "10x" -> 1).
+  const stripped = [parsed.qty % 10, Math.floor(parsed.qty / 10)].filter(
+    (c) => c > 0,
+  );
+  for (const cand of stripped) {
+    if (validQtys.includes(cand)) {
+      return cand;
+    }
+  }
+
+  let closest = validQtys[0];
+  let bestDiff = Math.abs(closest - parsed.qty);
+  for (let i = 1; i < validQtys.length; i++) {
+    const diff = Math.abs(validQtys[i] - parsed.qty);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      closest = validQtys[i];
+    }
+  }
+  return closest;
+}
+
 export function matchExpeditionRows(
   ocrRows: readonly ExpeditionOcrRow[],
   priceIndex: readonly PriceIndexEntry[],
@@ -203,15 +265,7 @@ export function matchExpeditionRows(
       ? findBestRecipe(parsed, row.detectedTileCount, dataset)
       : null;
 
-    // If OCR omitted the leading stack multiplier on a recipe that only exists with qty > 1
-    // (e.g. "Perfect Chaos Orb" where the sole recipe grants 3x), apply the recipe's qty.
-    let effectiveQty = parsed.qty;
-    if (!parsed.hasExplicitQty && recipeMatch && recipeMatch.recipe.qty > 1 && dataset) {
-      const sameNameRecipes = dataset.byNormName.get(recipeMatch.normName) ?? [];
-      if (sameNameRecipes.length === 1) {
-        effectiveQty = recipeMatch.recipe.qty;
-      }
-    }
+    const effectiveQty = resolveEffectiveQty(parsed, recipeMatch, dataset);
 
     const canonicalName = recipeMatch ? recipeMatch.recipe.name : parsed.name;
     const isUnpriced =

@@ -30,8 +30,39 @@ const DEFAULT_POLL_MS = 350;
 const MIN_POLL_MS = 200;
 const MAX_POLL_MS = 2000;
 const PRE_GATE_LOG_INTERVAL_MS = 10_000;
+const INTERACTION_DEBOUNCE_MS = 150;
+const OPEN_SETTLE_DELAY_MS = 140;
+const CONFIRM_PASS_2_DELAY_MS = 130;
+const CONFIRM_PASS_3_DELAY_MS = 120;
+
+const INTERACTION_KEYS = new Set<number>([
+  UiohookKey.Escape,
+  UiohookKey.Space,
+  UiohookKey.ArrowUp,
+  UiohookKey.ArrowDown,
+  UiohookKey.PageUp,
+  UiohookKey.PageDown,
+]);
 
 interface LockedScanState {
+  panelRightX: number;
+  headerCenterY: number;
+  rowPitch: number;
+  rows: ExpeditionOcrRow[];
+  signature: string;
+  stripLeftCropX: number;
+  stripRightCropX: number;
+  stripTopCropY: number;
+  stripBottomCropY: number;
+  stripHash: number;
+  rowCentersCropY: number[];
+  rowPitchCropPx: number;
+}
+
+interface RecognizedFrame {
+  boundsWidth: number;
+  boundsHeight: number;
+  croppedHash: number;
   panelRightX: number;
   headerCenterY: number;
   rowPitch: number;
@@ -44,6 +75,10 @@ interface LockedScanState {
   rowCentersCropY: number[];
   rowPitchCropPx: number;
 }
+
+type RecognitionAttempt =
+  | { ok: true; frame: RecognizedFrame }
+  | { ok: false; closed?: boolean; allBlack?: boolean; error?: string };
 
 export class ExpeditionScanner {
   private readonly ocr: WinOcrWorker;
@@ -62,17 +97,37 @@ export class ExpeditionScanner {
   private lastPreGateLogAt = 0;
   private hasLoggedConfig = false;
   private lockedScan: LockedScanState | null = null;
+  private interactionDirty = false;
+  private lastInteractionAt = 0;
   private wasPanelOpen = false;
   private reportedUnavailable = false;
 
   private readonly onKeydown = (e: { keycode: number }) => {
+    if (this.wasPanelOpen && INTERACTION_KEYS.has(e.keycode)) {
+      this.markInteraction();
+    }
     if (e.keycode === UiohookKey.Escape) {
       this.scheduleHotkeyDismissCheck();
     }
   };
 
   private readonly onMousedown = () => {
+    if (this.wasPanelOpen) {
+      this.markInteraction();
+    }
     this.scheduleHotkeyDismissCheck();
+  };
+
+  private readonly onMouseup = () => {
+    if (this.wasPanelOpen) {
+      this.markInteraction();
+    }
+  };
+
+  private readonly onWheel = () => {
+    if (this.wasPanelOpen) {
+      this.markInteraction();
+    }
   };
 
   constructor(
@@ -85,6 +140,8 @@ export class ExpeditionScanner {
 
     uIOhook.on("keydown", this.onKeydown);
     uIOhook.on("mousedown", this.onMousedown);
+    uIOhook.on("mouseup", this.onMouseup);
+    uIOhook.on("wheel", this.onWheel);
 
     this.poeWindow.on("active-change", (isActive) => {
       if (!isActive) {
@@ -172,6 +229,7 @@ export class ExpeditionScanner {
       this.stopPolling();
       this.lastHash = null;
       this.lockedScan = null;
+      this.interactionDirty = false;
       this.reportedUnavailable = false;
       this.ocr.stop();
       if (this.wasPanelOpen) {
@@ -188,6 +246,7 @@ export class ExpeditionScanner {
     if (regionChanged || modeChanged || enabledChanged) {
       this.lastHash = null;
       this.lockedScan = null;
+      this.interactionDirty = false;
     }
 
     if (intervalChanged || modeChanged || enabledChanged) {
@@ -254,116 +313,46 @@ export class ExpeditionScanner {
 
     this.scanning = true;
     const t0 = Date.now();
+    const confirmStartAt = t0;
     try {
-      const fullBgra = this.poeWindow.screenshot();
-      const expectedBytes = bounds.width * bounds.height * 4;
-      if (!fullBgra || fullBgra.length < expectedBytes) {
-        const msg = `Screenshot capture failed (${fullBgra?.length ?? 0}/${expectedBytes} bytes, bounds=${bounds.width}x${bounds.height}).`;
-        if (manual) {
-          this.logger.write(`warn [Expedition] ${msg}`);
-          this.emitResult({
-            panelOpen: false,
-            manual: true,
-            panelRightX: 0.35,
-            headerCenterY: 0.08,
-            rowPitch: 0.044,
-            rows: [],
-            elapsedMs: Date.now() - t0,
-            error: msg,
-          });
-        } else {
-          this.logPreGateThrottled(`warn [Expedition] Auto pre-gate skipped: ${msg}`);
-        }
-        return;
-      }
+      const prevLocked = !manual && this.wasPanelOpen ? this.lockedScan : null;
 
-      const pillarLeftX = this.config.customRegion
-        ? 0
-        : detectLeftPillarboxOffset(fullBgra, bounds.width, bounds.height);
-      const rect = computeCaptureRect(
-        bounds.width,
-        bounds.height,
-        this.config.customRegion,
-        pillarLeftX,
-      );
-      const cropped = cropBgraWithHash(
-        fullBgra,
-        bounds.width,
-        bounds.height,
-        rect,
-      );
-      const analysis = analyzeParchmentCrop(
-        cropped.data,
-        cropped.width,
-        cropped.height,
-      );
-
-      if (analysis.allBlack) {
-        const detail = `bounds=${bounds.width}x${bounds.height} pillarLeftX=${pillarLeftX} crop=${rect.x},${rect.y} ${rect.width}x${rect.height} allBlack=true meanRGB=(${analysis.meanR},${analysis.meanG},${analysis.meanB})`;
-        if (manual) {
-          this.logger.write(`warn [Expedition] All-black capture on manual scan: ${detail}`);
-          this.emitResult({
-            panelOpen: false,
-            manual: true,
-            panelRightX: 0.35,
-            headerCenterY: 0.08,
-            rowPitch: 0.044,
-            rows: [],
-            elapsedMs: Date.now() - t0,
-            error:
-              "Could not read the screen (Windows returned an all-black frame). Check borderless/windowed mode, HDR, or run as administrator.",
-          });
-        } else {
-          this.logPreGateThrottled(`warn [Expedition] Auto pre-gate skipped: ${detail}`);
-        }
-        return;
-      }
-
-      // Sub-millisecond pre-gate in auto mode (including custom regions, with a looser
-      // warm-pixel threshold): ensures OCR never runs during combat/mapping.
-      if (!manual) {
-        const minWarm = this.config.customRegion ? 0.1 : 0.16;
-        if (
-          !hasParchmentPanel(
-            cropped.data,
-            cropped.width,
-            cropped.height,
-            minWarm,
-          )
-        ) {
-          this.logPreGateThrottled(
-            `info [Expedition] Auto pre-gate: bounds=${bounds.width}x${bounds.height} pillarLeftX=${pillarLeftX} crop=${rect.x},${rect.y} ${rect.width}x${rect.height} warm=${(analysis.warmRatio * 100).toFixed(1)}% upperWarm=${(analysis.upperWarmRatio * 100).toFixed(1)}% hdrIvory=${(analysis.hdrIvoryRatio * 100).toFixed(1)}% allBlack=${analysis.allBlack} meanRGB=(${analysis.meanR},${analysis.meanG},${analysis.meanB}) minWarm=${(minWarm * 100).toFixed(0)}%`,
-          );
-          this.lastHash = null;
-          this.lockedScan = null;
-          if (this.wasPanelOpen) {
-            this.emitClosed(false);
-          }
-          return;
-        }
-      }
-
-      // While a panel is already locked open, ignore outside shimmer and dark hover tooltips
-      const prevLocked = this.wasPanelOpen ? this.lockedScan : null;
-      if (!manual && prevLocked) {
-        const interiorHash = computeInteriorStripHash(
-          cropped.data,
-          cropped.width,
-          cropped.height,
-          prevLocked.stripLeftCropX,
-          prevLocked.stripTopCropY,
-          prevLocked.stripRightCropX,
-          prevLocked.stripBottomCropY,
+      // Hard-lock fast path: while panel is open with NO user interaction, only verify
+      // the panel hasn't closed (with loose hysteresis so dark rune tooltips never drop it).
+      if (prevLocked && !this.interactionDirty) {
+        const probe = this.probePanelPresence(
+          this.config.customRegion ? 0.06 : 0.08,
         );
-        if (interiorHash === prevLocked.stripHash) {
-          this.lastHash = cropped.hash;
+        if (probe.closed) {
+          this.emitClosed(false);
+        }
+        return;
+      }
+
+      // Interaction-triggered re-check while locked: wait for settle & tooltip clear,
+      // then run a single silent OCR check without flashing the spinner.
+      let preCapturedPass1: RecognizedFrame | null = null;
+      let spinnerShown = false;
+      if (prevLocked && this.interactionDirty) {
+        const probe = this.probePanelPresence(
+          this.config.customRegion ? 0.1 : 0.16,
+        );
+        if (probe.closed) {
+          this.emitClosed(false);
           return;
         }
         if (
+          probe.allBlack ||
+          Date.now() - this.lastInteractionAt < INTERACTION_DEBOUNCE_MS
+        ) {
+          return;
+        }
+        if (
+          probe.cropped &&
           hasDarkTooltipOcclusion(
-            cropped.data,
-            cropped.width,
-            cropped.height,
+            probe.cropped.data,
+            probe.cropped.width,
+            probe.cropped.height,
             prevLocked.stripLeftCropX,
             prevLocked.stripRightCropX,
             prevLocked.rowCentersCropY,
@@ -372,192 +361,134 @@ export class ExpeditionScanner {
         ) {
           return;
         }
+
+        const check = await this.captureAndRecognizeOnce(false);
+        if (!check.ok) {
+          if (check.closed) {
+            this.emitClosed(false);
+          }
+          return;
+        }
+        const checkSig = buildPanelSignature(check.frame.rows);
+        if (
+          checkSig === prevLocked.signature ||
+          isMatchingLockedRows(check.frame.rows, prevLocked.rows)
+        ) {
+          this.interactionDirty = false;
+          this.lastHash = check.frame.croppedHash;
+          return;
+        }
+        // Rows genuinely changed (e.g. reroll / scroll) -> show spinner & confirm!
+        preCapturedPass1 = check.frame;
+        this.emitScanning(manual, prevLocked);
+        spinnerShown = true;
       }
 
-      // Skip OCR when nothing changed in the cropped region
-      if (!manual && this.lastHash === cropped.hash) {
+      // Initial auto-open / manual scan pre-gate
+      if (!spinnerShown) {
+        const pre = this.capturePreGate(manual, t0);
+        if (!pre.ok) return;
+        if (!manual && this.lastHash === pre.croppedHash) return;
+        this.emitScanning(manual, prevLocked, pre.estRightX);
+        spinnerShown = true;
+        if (!manual) {
+          await sleep(OPEN_SETTLE_DELAY_MS);
+          if (this.shouldAbortAutoScan()) {
+            this.emitClosed(false);
+            return;
+          }
+        }
+      }
+
+      let frame1: RecognizedFrame;
+      if (preCapturedPass1) {
+        frame1 = preCapturedPass1;
+      } else {
+        const attempt1 = await this.captureAndRecognizeOnce(manual);
+        if (!attempt1.ok) {
+          if (attempt1.error && manual) {
+            this.emitResult({
+              panelOpen: false,
+              manual: true,
+              scanning: false,
+              panelRightX: 0.35,
+              headerCenterY: 0.08,
+              rowPitch: 0.044,
+              rows: [],
+              elapsedMs: Date.now() - t0,
+              error: attempt1.error,
+            });
+          } else if (attempt1.closed) {
+            this.emitClosed(manual);
+          }
+          return;
+        }
+        frame1 = attempt1.frame;
+      }
+
+      // Wait and confirm with Pass 2 (and optional Pass 3 tie-breaker) before locking
+      await sleep(CONFIRM_PASS_2_DELAY_MS);
+      if (!manual && this.shouldAbortAutoScan()) {
+        this.emitClosed(false);
         return;
       }
 
-      // Notify UI immediately to hide stale cards and display a clean loading spinner
-      this.emitResult({
-        panelOpen: true,
-        manual,
-        scanning: true,
-        panelRightX:
-          prevLocked?.panelRightX ??
-          (rect.x + Math.round(cropped.width * 0.85)) / bounds.width,
-        headerCenterY: prevLocked?.headerCenterY ?? 0.08,
-        rowPitch: prevLocked?.rowPitch ?? 0.044,
-        rows: [],
-        elapsedMs: 0,
-      });
-
-      // Enforce WinRT OcrEngine MaxImageDimension on very large 4K/custom regions
-      const scaled = downscaleBgraIfNeeded(
-        cropped.data,
-        cropped.width,
-        cropped.height,
-      );
-      const bmp = encodeTopDownBgraBmp(
-        scaled.data,
-        scaled.width,
-        scaled.height,
-      );
-      const scaledLines = await this.ocr.recognize(bmp);
-      const rawLines: OcrLineBox[] =
-        scaled.scale === 1
-          ? scaledLines
-          : scaledLines.map((l) => ({
-              text: l.text,
-              x: Math.round(l.x / scaled.scale),
-              y: Math.round(l.y / scaled.scale),
-              width: Math.round(l.width / scaled.scale),
-              height: Math.round(l.height / scaled.scale),
-            }));
-      this.lastHash = cropped.hash;
-
-      const candidateLines = filterPanelLines(rawLines, cropped.width).filter(
-        (line) =>
-          isLineOnParchment(cropped.data, cropped.width, cropped.height, line),
-      );
-      this.logger.write(
-        `info [Expedition] Scan (${manual ? "manual" : "auto"}): rawLines=${rawLines.length} panelLines=${candidateLines.length} crop=${rect.x},${rect.y} ${rect.width}x${rect.height} pillarLeftX=${pillarLeftX} warm=${(analysis.warmRatio * 100).toFixed(1)}% hdrIvory=${(analysis.hdrIvoryRatio * 100).toFixed(1)}% elapsed=${Date.now() - t0}ms`,
-      );
-      if (candidateLines.length === 0) {
-        if (rawLines.length > 0) {
-          this.logger.write(
-            `info [Expedition] Raw OCR texts (0 passed parchment filter): ${rawLines
-              .slice(0, 8)
-              .map((l) => JSON.stringify(l.text))
-              .join(", ")}`,
-          );
-        }
-        if (this.wasPanelOpen || manual) {
+      let chosen = frame1;
+      const attempt2 = await this.captureAndRecognizeOnce(manual);
+      if (!attempt2.ok) {
+        if (attempt2.closed) {
           this.emitClosed(manual);
+          return;
         }
-        return;
+      } else {
+        const sig1 = buildPanelSignature(frame1.rows);
+        const sig2 = buildPanelSignature(attempt2.frame.rows);
+        if (sig1 === sig2) {
+          chosen = attempt2.frame;
+        } else {
+          await sleep(CONFIRM_PASS_3_DELAY_MS);
+          if (!manual && this.shouldAbortAutoScan()) {
+            this.emitClosed(false);
+            return;
+          }
+          const attempt3 = await this.captureAndRecognizeOnce(manual);
+          if (attempt3.ok) {
+            chosen = attempt3.frame;
+          } else if (attempt3.closed) {
+            this.emitClosed(manual);
+            return;
+          } else {
+            chosen = attempt2.frame;
+          }
+        }
       }
 
-      const layout = estimatePanelLayout(
-        cropped.data,
-        cropped.width,
-        cropped.height,
-        candidateLines,
-      );
-      const panelRightCropX = findParchmentRightEdge(
-        cropped.data,
-        cropped.width,
-        cropped.height,
-        candidateLines,
-        layout.rowPitch,
-      );
-
-      let prevLineBottomY: number | undefined;
-      const rows: ExpeditionOcrRow[] = candidateLines.map((line) => {
-        const gilded = detectRowGildedTiles(
-          cropped.data,
-          cropped.width,
-          cropped.height,
-          line,
-          panelRightCropX,
-          layout,
-          prevLineBottomY,
-        );
-        prevLineBottomY = line.y + line.height;
-        return {
-          text: line.text,
-          y: (rect.y + line.y) / bounds.height,
-          height: line.height / bounds.height,
-          centerY: (rect.y + gilded.centerY) / bounds.height,
-          rowTop: (rect.y + gilded.rowTop) / bounds.height,
-          rowHeight:
-            Math.max(1, gilded.rowBottom - gilded.rowTop + 1) / bounds.height,
-          textXLeft: (rect.x + line.x) / bounds.width,
-          xRight: (rect.x + line.x + line.width) / bounds.width,
-          gildedIndices: gilded.gildedIndices,
-          detectedTileCount: gilded.detectedTileCount,
-        };
-      });
-
-      const firstCenterCropY =
-        candidateLines[0].y + candidateLines[0].height * 0.45;
-      const headerCropY = Math.max(
-        10,
-        firstCenterCropY - layout.rowPitch * 0.98,
-      );
-
-      const keepLockedRows =
-        !manual &&
-        prevLocked !== null &&
-        isMatchingLockedRows(rows, prevLocked.rows);
-      const finalRows = keepLockedRows ? prevLocked.rows : rows;
-      const finalPanelRightX = prevLocked
-        ? prevLocked.panelRightX
-        : (rect.x + panelRightCropX) / bounds.width;
-      const finalHeaderCenterY = keepLockedRows
-        ? prevLocked.headerCenterY
-        : (rect.y + headerCropY) / bounds.height;
-      const finalRowPitch = keepLockedRows
-        ? prevLocked.rowPitch
-        : layout.rowPitch / bounds.height;
-
-      const stripLeftCropX = keepLockedRows
-        ? prevLocked.stripLeftCropX
-        : layout.stripLeft;
-      const stripRightCropX = keepLockedRows
-        ? prevLocked.stripRightCropX
-        : Math.max(
-            layout.stripLeft + 1,
-            Math.round(panelRightCropX - layout.rowPitch * 1.03),
-          );
-      const stripTopCropY = keepLockedRows
-        ? prevLocked.stripTopCropY
-        : Math.max(0, Math.round(candidateLines[0].y - layout.rowPitch * 0.35));
-      const lastLine = candidateLines[candidateLines.length - 1];
-      const stripBottomCropY = keepLockedRows
-        ? prevLocked.stripBottomCropY
-        : Math.min(
-            cropped.height - 1,
-            Math.round(lastLine.y + lastLine.height + layout.rowPitch * 0.35),
-          );
-      const newStripHash = computeInteriorStripHash(
-        cropped.data,
-        cropped.width,
-        cropped.height,
-        stripLeftCropX,
-        stripTopCropY,
-        stripRightCropX,
-        stripBottomCropY,
-      );
-
+      const finalSignature = buildPanelSignature(chosen.rows);
       this.lockedScan = {
-        panelRightX: finalPanelRightX,
-        headerCenterY: finalHeaderCenterY,
-        rowPitch: finalRowPitch,
-        rows: finalRows,
-        stripLeftCropX,
-        stripRightCropX,
-        stripTopCropY,
-        stripBottomCropY,
-        stripHash: newStripHash,
-        rowCentersCropY: keepLockedRows
-          ? prevLocked.rowCentersCropY
-          : candidateLines.map((l) => l.y + l.height * 0.45),
-        rowPitchCropPx: keepLockedRows
-          ? prevLocked.rowPitchCropPx
-          : layout.rowPitch,
+        panelRightX: chosen.panelRightX,
+        headerCenterY: chosen.headerCenterY,
+        rowPitch: chosen.rowPitch,
+        rows: chosen.rows,
+        signature: finalSignature,
+        stripLeftCropX: chosen.stripLeftCropX,
+        stripRightCropX: chosen.stripRightCropX,
+        stripTopCropY: chosen.stripTopCropY,
+        stripBottomCropY: chosen.stripBottomCropY,
+        stripHash: chosen.stripHash,
+        rowCentersCropY: chosen.rowCentersCropY,
+        rowPitchCropPx: chosen.rowPitchCropPx,
       };
-
+      this.lastHash = chosen.croppedHash;
       this.wasPanelOpen = true;
+      this.interactionDirty = this.lastInteractionAt > confirmStartAt;
       this.emitResult({
         panelOpen: true,
         manual,
         scanning: false,
-        panelRightX: finalPanelRightX,
-        headerCenterY: finalHeaderCenterY,
-        rowPitch: finalRowPitch,
-        rows: finalRows,
+        panelRightX: chosen.panelRightX,
+        headerCenterY: chosen.headerCenterY,
+        rowPitch: chosen.rowPitch,
+        rows: chosen.rows,
         elapsedMs: Date.now() - t0,
       });
     } catch (err) {
@@ -598,7 +529,367 @@ export class ExpeditionScanner {
     }
     uIOhook.off("keydown", this.onKeydown);
     uIOhook.off("mousedown", this.onMousedown);
+    uIOhook.off("mouseup", this.onMouseup);
+    uIOhook.off("wheel", this.onWheel);
     this.ocr.stop();
+  }
+
+  private markInteraction(): void {
+    this.interactionDirty = true;
+    this.lastInteractionAt = Date.now();
+  }
+
+  private shouldAbortAutoScan(): boolean {
+    return (
+      !this.config.enabled ||
+      !this.poeWindow.isActive ||
+      this.overlay.isInteractable
+    );
+  }
+
+  private emitScanning(
+    manual: boolean,
+    prevLocked: LockedScanState | null,
+    estRightX?: number,
+  ): void {
+    this.emitResult({
+      panelOpen: true,
+      manual,
+      scanning: true,
+      panelRightX: prevLocked?.panelRightX ?? estRightX ?? 0.35,
+      headerCenterY: prevLocked?.headerCenterY ?? 0.08,
+      rowPitch: prevLocked?.rowPitch ?? 0.044,
+      rows: [],
+      elapsedMs: 0,
+    });
+  }
+
+  private probePanelPresence(minWarm: number): {
+    closed: boolean;
+    allBlack?: boolean;
+    cropped?: { data: Buffer; width: number; height: number; hash: number };
+  } {
+    const bounds = this.poeWindow.bounds;
+    if (!bounds || bounds.width < 100 || bounds.height < 100) {
+      return { closed: true };
+    }
+    const fullBgra = this.poeWindow.screenshot();
+    const expectedBytes = bounds.width * bounds.height * 4;
+    if (!fullBgra || fullBgra.length < expectedBytes) {
+      return { closed: false };
+    }
+    const pillarLeftX = this.config.customRegion
+      ? 0
+      : detectLeftPillarboxOffset(fullBgra, bounds.width, bounds.height);
+    const rect = computeCaptureRect(
+      bounds.width,
+      bounds.height,
+      this.config.customRegion,
+      pillarLeftX,
+    );
+    const cropped = cropBgraWithHash(
+      fullBgra,
+      bounds.width,
+      bounds.height,
+      rect,
+    );
+    const analysis = analyzeParchmentCrop(
+      cropped.data,
+      cropped.width,
+      cropped.height,
+    );
+    if (analysis.allBlack) {
+      return { closed: false, allBlack: true, cropped };
+    }
+    if (
+      !hasParchmentPanel(cropped.data, cropped.width, cropped.height, minWarm)
+    ) {
+      return { closed: true };
+    }
+    return { closed: false, cropped };
+  }
+
+  private capturePreGate(
+    manual: boolean,
+    t0: number,
+  ): { ok: true; croppedHash: number; estRightX: number } | { ok: false } {
+    const bounds = this.poeWindow.bounds;
+    if (!bounds || bounds.width < 100 || bounds.height < 100) {
+      return { ok: false };
+    }
+    const fullBgra = this.poeWindow.screenshot();
+    const expectedBytes = bounds.width * bounds.height * 4;
+    if (!fullBgra || fullBgra.length < expectedBytes) {
+      const msg = `Screenshot capture failed (${fullBgra?.length ?? 0}/${expectedBytes} bytes, bounds=${bounds.width}x${bounds.height}).`;
+      if (manual) {
+        this.logger.write(`warn [Expedition] ${msg}`);
+        this.emitResult({
+          panelOpen: false,
+          manual: true,
+          scanning: false,
+          panelRightX: 0.35,
+          headerCenterY: 0.08,
+          rowPitch: 0.044,
+          rows: [],
+          elapsedMs: Date.now() - t0,
+          error: msg,
+        });
+      } else {
+        this.logPreGateThrottled(
+          `warn [Expedition] Auto pre-gate skipped: ${msg}`,
+        );
+      }
+      return { ok: false };
+    }
+
+    const pillarLeftX = this.config.customRegion
+      ? 0
+      : detectLeftPillarboxOffset(fullBgra, bounds.width, bounds.height);
+    const rect = computeCaptureRect(
+      bounds.width,
+      bounds.height,
+      this.config.customRegion,
+      pillarLeftX,
+    );
+    const cropped = cropBgraWithHash(
+      fullBgra,
+      bounds.width,
+      bounds.height,
+      rect,
+    );
+    const analysis = analyzeParchmentCrop(
+      cropped.data,
+      cropped.width,
+      cropped.height,
+    );
+    if (analysis.allBlack) {
+      const detail = `bounds=${bounds.width}x${bounds.height} pillarLeftX=${pillarLeftX} crop=${rect.x},${rect.y} ${rect.width}x${rect.height} allBlack=true meanRGB=(${analysis.meanR},${analysis.meanG},${analysis.meanB})`;
+      if (manual) {
+        this.logger.write(
+          `warn [Expedition] All-black capture on manual scan: ${detail}`,
+        );
+        this.emitResult({
+          panelOpen: false,
+          manual: true,
+          scanning: false,
+          panelRightX: 0.35,
+          headerCenterY: 0.08,
+          rowPitch: 0.044,
+          rows: [],
+          elapsedMs: Date.now() - t0,
+          error:
+            "Could not read the screen (Windows returned an all-black frame). Check borderless/windowed mode, HDR, or run as administrator.",
+        });
+      } else {
+        this.logPreGateThrottled(
+          `warn [Expedition] Auto pre-gate skipped: ${detail}`,
+        );
+      }
+      return { ok: false };
+    }
+
+    if (!manual) {
+      const minWarm = this.config.customRegion ? 0.1 : 0.16;
+      if (
+        !hasParchmentPanel(cropped.data, cropped.width, cropped.height, minWarm)
+      ) {
+        this.logPreGateThrottled(
+          `info [Expedition] Auto pre-gate: bounds=${bounds.width}x${bounds.height} pillarLeftX=${pillarLeftX} crop=${rect.x},${rect.y} ${rect.width}x${rect.height} warm=${(analysis.warmRatio * 100).toFixed(1)}% upperWarm=${(analysis.upperWarmRatio * 100).toFixed(1)}% hdrIvory=${(analysis.hdrIvoryRatio * 100).toFixed(1)}% allBlack=${analysis.allBlack} meanRGB=(${analysis.meanR},${analysis.meanG},${analysis.meanB}) minWarm=${(minWarm * 100).toFixed(0)}%`,
+        );
+        this.lastHash = null;
+        this.lockedScan = null;
+        if (this.wasPanelOpen) {
+          this.emitClosed(false);
+        }
+        return { ok: false };
+      }
+    }
+
+    return {
+      ok: true,
+      croppedHash: cropped.hash,
+      estRightX: (rect.x + Math.round(cropped.width * 0.85)) / bounds.width,
+    };
+  }
+
+  private async captureAndRecognizeOnce(
+    manual: boolean,
+  ): Promise<RecognitionAttempt> {
+    const t0 = Date.now();
+    const bounds = this.poeWindow.bounds;
+    if (!bounds || bounds.width < 100 || bounds.height < 100) {
+      return { ok: false, closed: true };
+    }
+    const fullBgra = this.poeWindow.screenshot();
+    const expectedBytes = bounds.width * bounds.height * 4;
+    if (!fullBgra || fullBgra.length < expectedBytes) {
+      return {
+        ok: false,
+        error: `Screenshot capture failed (${fullBgra?.length ?? 0}/${expectedBytes} bytes, bounds=${bounds.width}x${bounds.height}).`,
+      };
+    }
+
+    const pillarLeftX = this.config.customRegion
+      ? 0
+      : detectLeftPillarboxOffset(fullBgra, bounds.width, bounds.height);
+    const rect = computeCaptureRect(
+      bounds.width,
+      bounds.height,
+      this.config.customRegion,
+      pillarLeftX,
+    );
+    const cropped = cropBgraWithHash(
+      fullBgra,
+      bounds.width,
+      bounds.height,
+      rect,
+    );
+    const analysis = analyzeParchmentCrop(
+      cropped.data,
+      cropped.width,
+      cropped.height,
+    );
+    if (analysis.allBlack) {
+      return {
+        ok: false,
+        allBlack: true,
+        error:
+          "Could not read the screen (Windows returned an all-black frame). Check borderless/windowed mode, HDR, or run as administrator.",
+      };
+    }
+    if (!manual) {
+      const minWarm = this.config.customRegion ? 0.1 : 0.16;
+      if (
+        !hasParchmentPanel(cropped.data, cropped.width, cropped.height, minWarm)
+      ) {
+        return { ok: false, closed: true };
+      }
+    }
+
+    const scaled = downscaleBgraIfNeeded(
+      cropped.data,
+      cropped.width,
+      cropped.height,
+    );
+    const bmp = encodeTopDownBgraBmp(scaled.data, scaled.width, scaled.height);
+    const scaledLines = await this.ocr.recognize(bmp);
+    const rawLines: OcrLineBox[] =
+      scaled.scale === 1
+        ? scaledLines
+        : scaledLines.map((l) => ({
+            text: l.text,
+            x: Math.round(l.x / scaled.scale),
+            y: Math.round(l.y / scaled.scale),
+            width: Math.round(l.width / scaled.scale),
+            height: Math.round(l.height / scaled.scale),
+          }));
+
+    const candidateLines = filterPanelLines(rawLines, cropped.width).filter(
+      (line) =>
+        isLineOnParchment(cropped.data, cropped.width, cropped.height, line),
+    );
+    this.logger.write(
+      `info [Expedition] Scan (${manual ? "manual" : "auto"}): rawLines=${rawLines.length} panelLines=${candidateLines.length} crop=${rect.x},${rect.y} ${rect.width}x${rect.height} pillarLeftX=${pillarLeftX} warm=${(analysis.warmRatio * 100).toFixed(1)}% hdrIvory=${(analysis.hdrIvoryRatio * 100).toFixed(1)}% elapsed=${Date.now() - t0}ms`,
+    );
+    if (candidateLines.length === 0) {
+      if (rawLines.length > 0) {
+        this.logger.write(
+          `info [Expedition] Raw OCR texts (0 passed parchment filter): ${rawLines
+            .slice(0, 8)
+            .map((l) => JSON.stringify(l.text))
+            .join(", ")}`,
+        );
+      }
+      return { ok: false, closed: true };
+    }
+
+    const layout = estimatePanelLayout(
+      cropped.data,
+      cropped.width,
+      cropped.height,
+      candidateLines,
+    );
+    const panelRightCropX = findParchmentRightEdge(
+      cropped.data,
+      cropped.width,
+      cropped.height,
+      candidateLines,
+      layout.rowPitch,
+    );
+
+    let prevLineBottomY: number | undefined;
+    const rows: ExpeditionOcrRow[] = candidateLines.map((line) => {
+      const gilded = detectRowGildedTiles(
+        cropped.data,
+        cropped.width,
+        cropped.height,
+        line,
+        panelRightCropX,
+        layout,
+        prevLineBottomY,
+      );
+      prevLineBottomY = line.y + line.height;
+      return {
+        text: line.text,
+        y: (rect.y + line.y) / bounds.height,
+        height: line.height / bounds.height,
+        centerY: (rect.y + gilded.centerY) / bounds.height,
+        rowTop: (rect.y + gilded.rowTop) / bounds.height,
+        rowHeight:
+          Math.max(1, gilded.rowBottom - gilded.rowTop + 1) / bounds.height,
+        textXLeft: (rect.x + line.x) / bounds.width,
+        xRight: (rect.x + line.x + line.width) / bounds.width,
+        gildedIndices: gilded.gildedIndices,
+        detectedTileCount: gilded.detectedTileCount,
+      };
+    });
+
+    const firstCenterCropY =
+      candidateLines[0].y + candidateLines[0].height * 0.45;
+    const headerCropY = Math.max(10, firstCenterCropY - layout.rowPitch * 0.98);
+    const stripLeftCropX = layout.stripLeft;
+    const stripRightCropX = Math.max(
+      layout.stripLeft + 1,
+      Math.round(panelRightCropX - layout.rowPitch * 1.03),
+    );
+    const stripTopCropY = Math.max(
+      0,
+      Math.round(candidateLines[0].y - layout.rowPitch * 0.35),
+    );
+    const lastLine = candidateLines[candidateLines.length - 1];
+    const stripBottomCropY = Math.min(
+      cropped.height - 1,
+      Math.round(lastLine.y + lastLine.height + layout.rowPitch * 0.35),
+    );
+    const stripHash = computeInteriorStripHash(
+      cropped.data,
+      cropped.width,
+      cropped.height,
+      stripLeftCropX,
+      stripTopCropY,
+      stripRightCropX,
+      stripBottomCropY,
+    );
+
+    return {
+      ok: true,
+      frame: {
+        boundsWidth: bounds.width,
+        boundsHeight: bounds.height,
+        croppedHash: cropped.hash,
+        panelRightX: (rect.x + panelRightCropX) / bounds.width,
+        headerCenterY: (rect.y + headerCropY) / bounds.height,
+        rowPitch: layout.rowPitch / bounds.height,
+        rows,
+        stripLeftCropX,
+        stripRightCropX,
+        stripTopCropY,
+        stripBottomCropY,
+        stripHash,
+        rowCentersCropY: candidateLines.map((l) => l.y + l.height * 0.45),
+        rowPitchCropPx: layout.rowPitch,
+      },
+    };
   }
 
   /**
@@ -704,6 +995,7 @@ export class ExpeditionScanner {
     this.wasPanelOpen = false;
     this.lastHash = null;
     this.lockedScan = null;
+    this.interactionDirty = false;
     this.emitResult({
       panelOpen: false,
       manual,
@@ -772,4 +1064,30 @@ function isMatchingLockedRows(
         normalizeRowText(nr.text) === normalizeRowText(lr.text),
     ),
   );
+}
+
+function normalizeSignatureText(s: string): string {
+  const trimmed = s.trim();
+  const leadMatch = trimmed.match(/^([0-9Il|!OZzSs]{1,3})\s*[xX×]\s+(.+)$/);
+  const body = leadMatch
+    ? `${leadMatch[1]
+        .replace(/[Il|!]/g, "1")
+        .replace(/O/g, "0")
+        .replace(/[Zz]/g, "2")
+        .replace(/[Ss]/g, "5")}x ${leadMatch[2]}`
+    : trimmed;
+  return normalizeRowText(body);
+}
+
+function buildPanelSignature(rows: readonly ExpeditionOcrRow[]): string {
+  return rows
+    .map(
+      (r) =>
+        `${normalizeSignatureText(r.text)}[${r.gildedIndices.join(",")}]`,
+    )
+    .join("|");
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

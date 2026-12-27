@@ -378,6 +378,13 @@ function isDivTier(item: StashEvaluatedItem): boolean {
   );
 }
 
+function isNotableNoMatch(item: StashEvaluatedItem): boolean {
+  return (
+    item.status === "no-match" &&
+    (item.keptStatCount >= 3 || item.isRareBase)
+  );
+}
+
 function cellClasses(item: StashEvaluatedItem): string {
   if (item.status === "base") {
     return "border-2 border-purple-400";
@@ -392,6 +399,9 @@ function cellClasses(item: StashEvaluatedItem): string {
   }
   if (item.status === "queued") {
     return "border border-dashed border-blue-500/70";
+  }
+  if (isNotableNoMatch(item)) {
+    return "border-2 border-dashed border-amber-400";
   }
   if (item.status === "no-match") {
     return "border border-dashed border-gray-400";
@@ -421,6 +431,8 @@ function cellStyle(item: StashEvaluatedItem): Record<string, string> {
     bg = "rgba(59, 130, 246, 0.2)";
   } else if (item.status === "queued") {
     bg = "rgba(30, 58, 138, 0.14)";
+  } else if (isNotableNoMatch(item)) {
+    bg = "rgba(245, 158, 11, 0.16)";
   } else if (item.status === "no-match") {
     bg = "rgba(160, 174, 192, 0.1)";
   } else if (item.status === "trimmed" || item.status === "skipped") {
@@ -445,6 +457,7 @@ function badgeTextClass(item: StashEvaluatedItem): string {
   }
   if (item.status === "checking") return "text-blue-200";
   if (item.status === "queued") return "text-blue-300";
+  if (isNotableNoMatch(item)) return "text-amber-200";
   if (item.status === "no-match") return "text-gray-300";
   if (item.status === "error") return "text-red-300";
   if (item.status === "trimmed") return "text-gray-400";

@@ -315,24 +315,29 @@ export class StashScanner {
       const cellW = rect.width / gridSize;
       const cellH = rect.height / gridSize;
       const visited = new Set<string>();
+      const claimedCells = new Set<string>();
+      const confirmedEmpty = new Set<string>();
       const seenMultiCell = new Map<string, { col: number; row: number }>();
       let lastExpectedCursor: CursorPoint | null = { x: neutralX, y: neutralY };
       let consecutiveEmptyCopies = 0;
       let scanned = 0;
 
-      for (const cell of occupied) {
-        const key = `${cell.col},${cell.row}`;
-        if (visited.has(key)) {
-          scanned++;
-          continue;
-        }
+      type ProbeOutcome =
+        | { status: "cancelled" }
+        | { status: "empty" }
+        | { status: "copy-failed" }
+        | { status: "item"; text: string };
+
+      const probeCell = async (
+        col: number,
+        row: number,
+      ): Promise<ProbeOutcome> => {
         if (this.cancelRequested || !this.poeWindow.isActive) {
           this.cancelRequested = true;
           cancelReason ??= "Snapshot cancelled";
-          break;
+          return { status: "cancelled" };
         }
 
-        // Detect if the user intentionally yanked the mouse away
         if (lastExpectedCursor) {
           const cur = await this.cursor.getPos();
           const dist = Math.hypot(
@@ -342,33 +347,31 @@ export class StashScanner {
           if (dist > MOUSE_YANK_THRESHOLD_PX) {
             this.cancelRequested = true;
             cancelReason = "Snapshot cancelled: mouse moved";
-            break;
+            return { status: "cancelled" };
           }
         }
 
-        const relX = Math.round(rect.x + (cell.col + 0.5) * cellW);
-        const relY = Math.round(rect.y + (cell.row + 0.5) * cellH);
+        const relX = Math.round(rect.x + (col + 0.5) * cellW);
+        const relY = Math.round(rect.y + (row + 0.5) * cellH);
         const targetX = bounds.x + relX;
         const targetY = bounds.y + relY;
         const cellRect = {
-          x: Math.floor(rect.x + cell.col * cellW),
-          y: Math.floor(rect.y + cell.row * cellH),
+          x: Math.floor(rect.x + col * cellW),
+          y: Math.floor(rect.y + row * cellH),
           width: Math.ceil(cellW),
           height: Math.ceil(cellH),
         };
 
         await this.cursor.setPos(targetX, targetY);
         lastExpectedCursor = { x: targetX, y: targetY };
-
         await sleep(this.config.hoverDelayMs);
 
         if (this.cancelRequested || !this.poeWindow.isActive) {
           this.cancelRequested = true;
           cancelReason ??= "Snapshot cancelled";
-          break;
+          return { status: "cancelled" };
         }
 
-        // Verify a hover tooltip actually appeared before sending Ctrl+C
         let hoverFrame = this.poeWindow.screenshot();
         let tooltipVisible =
           hoverFrame != null &&
@@ -386,7 +389,7 @@ export class StashScanner {
           if (this.cancelRequested || !this.poeWindow.isActive) {
             this.cancelRequested = true;
             cancelReason ??= "Snapshot cancelled";
-            break;
+            return { status: "cancelled" };
           }
           hoverFrame = this.poeWindow.screenshot();
           tooltipVisible =
@@ -402,8 +405,35 @@ export class StashScanner {
         }
 
         if (!tooltipVisible) {
-          visited.add(key);
+          return { status: "empty" };
+        }
+
+        clipboard.writeText("");
+        await this.cursor.copyItem();
+        const copied = await pollClipboardForItem();
+        if (!copied) {
+          return { status: "copy-failed" };
+        }
+        return { status: "item", text: copied };
+      };
+
+      for (const cell of occupied) {
+        const key = `${cell.col},${cell.row}`;
+        if (visited.has(key) || claimedCells.has(key)) {
           scanned++;
+          continue;
+        }
+
+        const res = await probeCell(cell.col, cell.row);
+        if (res.status === "cancelled") {
+          break;
+        }
+
+        visited.add(key);
+        scanned++;
+
+        if (res.status === "empty") {
+          confirmedEmpty.add(key);
           this.emitProgress({
             phase: "scanning",
             scanned,
@@ -413,58 +443,122 @@ export class StashScanner {
           continue;
         }
 
-        clipboard.writeText("");
-        await this.cursor.copyItem();
-        const text = await pollClipboardForItem();
-        visited.add(key);
-        scanned++;
-
-        if (text) {
-          consecutiveEmptyCopies = 0;
-          const itemClass = extractItemClass(text);
-
-          let isDuplicate = false;
-          if (itemClass && itemClass in VARIABLE_MULTICELL_MAX) {
-            const [maxW, maxH] = VARIABLE_MULTICELL_MAX[itemClass];
-            const prev = seenMultiCell.get(text);
-            if (
-              prev &&
-              cell.col >= prev.col &&
-              cell.col < prev.col + maxW &&
-              cell.row >= prev.row &&
-              cell.row < prev.row + maxH
-            ) {
-              isDuplicate = true;
-            } else {
-              seenMultiCell.set(text, { col: cell.col, row: cell.row });
-            }
-          }
-
-          if (!isDuplicate) {
-            items.push({
-              col: cell.col,
-              row: cell.row,
-              clipboard: text,
-            });
-          }
-
-          if (itemClass && itemClass in MIN_ITEM_FOOTPRINTS) {
-            const [minW, minH] = MIN_ITEM_FOOTPRINTS[itemClass];
-            for (let dy = 0; dy < minH; dy++) {
-              for (let dx = 0; dx < minW; dx++) {
-                if (cell.col + dx < gridSize && cell.row + dy < gridSize) {
-                  visited.add(`${cell.col + dx},${cell.row + dy}`);
-                }
-              }
-            }
-          }
-        } else {
+        if (res.status === "copy-failed") {
           consecutiveEmptyCopies++;
           if (consecutiveEmptyCopies >= MAX_CONSECUTIVE_EMPTY_COPIES) {
             this.cancelRequested = true;
             cancelReason =
               "Snapshot aborted: Ctrl+C did not copy hovered item text (check PoE 2 focus/keybinds)";
             break;
+          }
+          this.emitProgress({
+            phase: "scanning",
+            scanned,
+            total: occupied.length,
+            found: items.length,
+          });
+          continue;
+        }
+
+        consecutiveEmptyCopies = 0;
+        const text = res.text;
+        const itemClass = extractItemClass(text);
+        const minFp =
+          itemClass && itemClass in MIN_ITEM_FOOTPRINTS
+            ? MIN_ITEM_FOOTPRINTS[itemClass]
+            : null;
+        const maxFp =
+          itemClass && itemClass in VARIABLE_MULTICELL_MAX
+            ? VARIABLE_MULTICELL_MAX[itemClass]
+            : minFp;
+
+        // Anchor true top-left corner for multi-cell items in case a dim corner cell
+        // (e.g. diagonal bow top-left) was not visited first, preventing shifted/cascading boxes.
+        let topCol = cell.col;
+        let topRow = cell.row;
+        if (maxFp && (maxFp[0] > 1 || maxFp[1] > 1)) {
+          while (topCol > 0 && cell.col - topCol < maxFp[0] - 1) {
+            const leftKey = `${topCol - 1},${topRow}`;
+            if (claimedCells.has(leftKey) || confirmedEmpty.has(leftKey)) {
+              break;
+            }
+            const leftRes = await probeCell(topCol - 1, topRow);
+            if (leftRes.status === "cancelled") break;
+            if (leftRes.status === "empty") {
+              confirmedEmpty.add(leftKey);
+              visited.add(leftKey);
+              break;
+            }
+            if (leftRes.status === "item" && leftRes.text === text) {
+              topCol--;
+              continue;
+            }
+            break;
+          }
+
+          while (
+            !this.cancelRequested &&
+            topRow > 0 &&
+            cell.row - topRow < maxFp[1] - 1
+          ) {
+            const upKey = `${topCol},${topRow - 1}`;
+            if (claimedCells.has(upKey) || confirmedEmpty.has(upKey)) {
+              break;
+            }
+            const upRes = await probeCell(topCol, topRow - 1);
+            if (upRes.status === "cancelled") break;
+            if (upRes.status === "empty") {
+              confirmedEmpty.add(upKey);
+              visited.add(upKey);
+              break;
+            }
+            if (upRes.status === "item" && upRes.text === text) {
+              topRow--;
+              continue;
+            }
+            break;
+          }
+
+          if (this.cancelRequested) {
+            break;
+          }
+        }
+
+        let isDuplicate = claimedCells.has(`${topCol},${topRow}`);
+        if (!isDuplicate && itemClass && itemClass in VARIABLE_MULTICELL_MAX) {
+          const [maxW, maxH] = VARIABLE_MULTICELL_MAX[itemClass];
+          const prev = seenMultiCell.get(text);
+          if (
+            prev &&
+            topCol >= prev.col &&
+            topCol < prev.col + maxW &&
+            topRow >= prev.row &&
+            topRow < prev.row + maxH
+          ) {
+            isDuplicate = true;
+          } else {
+            seenMultiCell.set(text, { col: topCol, row: topRow });
+          }
+        }
+
+        claimedCells.add(key);
+        if (!isDuplicate) {
+          items.push({
+            col: topCol,
+            row: topRow,
+            clipboard: text,
+          });
+          if (minFp) {
+            const [minW, minH] = minFp;
+            for (let dy = 0; dy < minH; dy++) {
+              for (let dx = 0; dx < minW; dx++) {
+                if (topCol + dx < gridSize && topRow + dy < gridSize) {
+                  const k = `${topCol + dx},${topRow + dy}`;
+                  visited.add(k);
+                  claimedCells.add(k);
+                }
+              }
+            }
           }
         }
 

@@ -3,7 +3,10 @@ import { init } from "@/assets/data";
 import { ItemCategory, ItemRarity, parseClipboard } from "@/parser";
 import { createVirtualItem } from "@/parser/ParsedItem";
 import { createTradeRequest } from "@/web/price-check/trade/pathofexile-trade";
-import { buildSmartStashPlan } from "@/web/stash-check/smart-filter";
+import {
+  buildSmartStashPlan,
+  relaxSmartStashPlan,
+} from "@/web/stash-check/smart-filter";
 import {
   estimatePriceInChaos,
   formatShortChaosPrice,
@@ -309,13 +312,20 @@ Item Level: 82
 `);
     const aPlan = buildSmartStashPlan(armour, BASE_OPTS);
     expect(aPlan.kind).toBe("trade-search");
+    expect(aPlan.keptStatCount).toBe(6);
     const aActive = aPlan.stats!.filter((f) => !f.disabled);
+    expect(aActive).toHaveLength(5);
     expect(aActive.some((f) => f.tradeId[0] === "item.armour")).toBe(true);
     expect(aActive.some((f) => f.statRef === "+# total maximum Life")).toBe(true);
     expect(aActive.some((f) => f.statRef === "# to Spirit")).toBe(true);
-    expect(aActive.some((f) => f.statRef === "+# total to Attributes")).toBe(true);
-    expect(aActive.some((f) => f.statRef === "#% total Elemental Resistance")).toBe(true);
     expect(aActive.some((f) => f.statRef === "#% total to Chaos Resistance")).toBe(true);
+    expect(
+      aActive.some(
+        (f) =>
+          f.statRef === "#% total Elemental Resistance" ||
+          f.statRef === "+# total to Attributes",
+      ),
+    ).toBe(true);
   });
 
   it("includes Desecrated Rarity alongside ES, MS, and Attributes on Mind Track Sekhema Sandals", () => {
@@ -411,7 +421,7 @@ Number of Trials: 2
 `);
     expect(buildSmartStashPlan(lowBarya, BASE_OPTS).kind).toBe("skip");
 
-    // 3. Magic & Rare Jewels -> skipped (disabled for now)
+    // 3. Magic Jewels -> skipped; low-mod Rare Jewels -> trimmed; 3+ good-mod Rare & Unique Jewels -> trade-search
     const magicJewel = parseItem(`Item Class: Jewels
 Rarity: Magic
 Ruby Jewel
@@ -425,9 +435,9 @@ Item Level: 75
 `);
     const magicJewelPlan = buildSmartStashPlan(magicJewel, BASE_OPTS);
     expect(magicJewelPlan.kind).toBe("skip");
-    expect(magicJewelPlan.reason).toBe("Jewels disabled");
+    expect(magicJewelPlan.reason).toBe("Normal/Magic jewel");
 
-    const rareJewel = createVirtualItem({
+    const emptyRareJewel = createVirtualItem({
       category: ItemCategory.Jewel,
       rarity: ItemRarity.Rare,
       info: {
@@ -439,16 +449,147 @@ Item Level: 75
         craftable: { category: ItemCategory.Jewel },
       },
     });
-    const rareJewelPlan = buildSmartStashPlan(rareJewel, BASE_OPTS);
-    expect(rareJewelPlan.kind).toBe("skip");
-    expect(rareJewelPlan.reason).toBe("Jewels disabled");
+    const emptyRareJewelPlan = buildSmartStashPlan(emptyRareJewel, BASE_OPTS);
+    expect(emptyRareJewelPlan.kind).toBe("trimmed");
+
+    const goodRareJewel = parseItem(`Item Class: Jewels
+Rarity: Rare
+Maelström Heart
+Sapphire
+--------
+Item Level: 72
+--------
+{ Prefix Modifier "Glowing" (Tier: 1) }
+15(10-15)% increased maximum Energy Shield
+{ Prefix Modifier "Mana" (Tier: 1) }
+6(5-6)% of Damage is taken from Mana before Life
+{ Suffix Modifier "of Arcana" (Tier: 1) }
+8(8-12)% increased Spell Damage
+{ Suffix Modifier "of Regrowth" (Tier: 1) }
+8(8-12)% increased Mana Regeneration Rate
+--------
+Corrupted
+`);
+    const goodRareJewelPlan = buildSmartStashPlan(goodRareJewel, BASE_OPTS);
+    expect(goodRareJewelPlan.kind).toBe("trade-search");
+    expect(goodRareJewelPlan.keptStatCount).toBe(4);
+  });
+
+  it("handles special uniques, meta rare stats, exact integer skill levels, and relaxation fallbacks", () => {
+    // 1. Twice-corrupted + 2-socket + corrupted enchant Crown of Eyes -> trade-search (not poe.ninja floor)
+    const crown = parseItem(`Item Class: Helmets
+Rarity: Unique
+Crown of Eyes
+Vermeil Circlet
+--------
+Quality: +20% (augmented)
+Energy Shield: 194 (augmented)
+--------
+Sockets: S S 
+--------
+Item Level: 80
+--------
+{ Corruption Enhancement }
++1 to Level of all Minion Skills
+--------
+{ Unique Modifier }
+138(100-140)% increased Energy Shield
+{ Unique Modifier }
++151(150-200) to Accuracy Rating
+{ Unique Modifier }
++13(10-15) to all Attributes
+{ Unique Modifier }
+-10% to Fire Resistance
+{ Unique Modifier }
+Increases and Reductions to Spell damage also apply to Attacks
+--------
+Twice Corrupted
+`);
+    const crownPlan = buildSmartStashPlan(crown, {
+      ...BASE_OPTS,
+      findPrice: () => ({ primaryValue: 0.2 }), // 5c floor
+    });
+    expect(crownPlan.kind).toBe("trade-search");
+    expect(crownPlan.filters?.augmentSockets?.disabled).toBe(false);
+    expect(crownPlan.filters?.augmentSockets?.value).toBe(2);
+    expect(
+      crownPlan.stats!.some(
+        (f) => !f.disabled && f.statRef === "# to Level of all Minion Skills",
+      ),
+    ).toBe(true);
+
+    // 2. Amulet +3 Projectile Skills keeps exact min=3 (never degraded to 2) + Quality of all Skills + Mana
+    const ammy = parseItem(`Item Class: Amulets
+Rarity: Rare
+Sorrow Choker
+Amber Amulet
+--------
+Item Level: 77
+--------
+{ Implicit Modifier }
++15 to Strength
+--------
+{ Fractured Prefix Modifier "Archmage's" (Tier: 1) }
+8(6-8)% increased maximum Mana
+{ Prefix Modifier "Zaffre" (Tier: 3) }
++155(150-164) to maximum Mana
+{ Suffix Modifier "of the Sniper" (Tier: 1) }
++3 to Level of all Projectile Skills
+{ Desecrated Suffix Modifier "of Perfection" (Tier: 1) }
++5(4-5)% to Quality of all Skills
+--------
+Fractured Item
+`);
+    const ammyPlan = buildSmartStashPlan(ammy, BASE_OPTS);
+    expect(ammyPlan.kind).toBe("trade-search");
+    const projSkill = ammyPlan.stats!.find(
+      (f) => f.statRef === "# to Level of all Projectile Skills",
+    );
+    expect(projSkill?.disabled).toBe(false);
+    expect(projSkill?.roll?.min).toBe(3);
+    const qualSkill = ammyPlan.stats!.find(
+      (f) => f.statRef === "#% to Quality of all Skills",
+    );
+    expect(qualSkill?.disabled).toBe(false);
+    expect(qualSkill?.roll?.min).toBe(5);
+
+    // 3. Prospero's Coin enables BOTH mods with softened rolls and relaxes cleanly on step 1 & 2
+    const coin = parseItem(`Item Class: Assassin Coins
+Rarity: Magic
+Prospero's Coin - Maligaro's Perfection
+--------
+Item Level: 82
+--------
+{ Prefix Modifier (Tier: 1) }
+31(20-40)% increased Stun Threshold
+{ Suffix Modifier "- Maligaro's Perfection" (Tier: 1) }
+43(40-50)% Surpassing chance to extract an additional Impale
+--------
+Corrupted
+`);
+    const coinPlan = buildSmartStashPlan(coin, BASE_OPTS);
+    expect(coinPlan.kind).toBe("trade-search");
+    const coinActive = coinPlan.stats!.filter((f) => !f.disabled);
+    expect(coinActive).toHaveLength(2);
+    expect(coinActive[0].roll!.min!).toBeLessThan(31);
+    expect(coinActive[1].roll!.min!).toBeLessThan(43);
+
+    const coinRelax1 = relaxSmartStashPlan(coin, coinPlan, 1);
+    expect(coinRelax1).not.toBeNull();
+    expect(
+      coinRelax1!.stats.filter((f) => !f.disabled).every((f) => f.roll?.min == null),
+    ).toBe(true);
+    const coinRelax2 = relaxSmartStashPlan(coin, coinPlan, 2);
+    expect(coinRelax2).not.toBeNull();
+    expect(coinRelax2!.stats.filter((f) => !f.disabled)).toHaveLength(1);
   });
 });
 
 describe("stash pricing valuation & rate-limit headroom", () => {
-  it("collapses duplicate accounts, filters low outlier price-fixers, and formats prices", () => {
+  it("collapses duplicate accounts, avoids double-shifting, respects instant buyouts, and excludes own listings", () => {
     const rates = { chaos: 25, exalted: 350 };
-    const price = estimatePriceInChaos(
+    // Non-buyout (whisper) market with 1c fixer -> drops 1c without double-shifting past 20c
+    const whisperPrice = estimatePriceInChaos(
       [
         { accountName: "fixer", priceAmount: 1, priceCurrency: "chaos" },
         { accountName: "fixer", priceAmount: 2, priceCurrency: "chaos" },
@@ -459,8 +600,65 @@ describe("stash pricing valuation & rate-limit headroom", () => {
       ],
       rates,
     );
-    // After collapsing fixer (1c) and filtering < 0.55 * 20c = 11c -> [18, 20, 25, 30] -> 3rd cheapest = 25c
-    expect(price).toBeCloseTo(25, 5);
+    expect(whisperPrice).toBeCloseTo(20, 5);
+
+    // Instant buyout (securable): 2 sellers at 7c vs 1 div -> 7c (never inflated to 1 div!)
+    const buyoutTwoAt7c = estimatePriceInChaos(
+      [
+        { accountName: "a1", priceAmount: 7, priceCurrency: "chaos", isInstantBuyout: true, relativeDate: "5 minutes ago" },
+        { accountName: "a2", priceAmount: 7, priceCurrency: "chaos", isInstantBuyout: true, relativeDate: "1 hour ago" },
+        { accountName: "a3", priceAmount: 1, priceCurrency: "divine", isInstantBuyout: true, relativeDate: "2 hours ago" },
+        { accountName: "a4", priceAmount: 1, priceCurrency: "divine", isInstantBuyout: true, relativeDate: "3 hours ago" },
+      ],
+      rates,
+    );
+    expect(buyoutTwoAt7c).toBeCloseTo(7, 5);
+
+    // Instant buyout: 1 unsold listing at 7c (2h ago) vs 1 div -> 7c (not 1 div!)
+    const buyoutOneUnsold7c = estimatePriceInChaos(
+      [
+        { accountName: "a1", priceAmount: 7, priceCurrency: "chaos", isInstantBuyout: true, relativeDate: "2 hours ago" },
+        { accountName: "a2", priceAmount: 1, priceCurrency: "divine", isInstantBuyout: true, relativeDate: "2 hours ago" },
+        { accountName: "a3", priceAmount: 1, priceCurrency: "divine", isInstantBuyout: true, relativeDate: "3 hours ago" },
+      ],
+      rates,
+    );
+    expect(buyoutOneUnsold7c).toBeCloseTo(7, 5);
+
+    // Instant buyout: brand-new 1-minute snipe typo (1c vs 25c) is still ignored -> 25c
+    const buyoutFreshTypo = estimatePriceInChaos(
+      [
+        { accountName: "typo", priceAmount: 1, priceCurrency: "chaos", isInstantBuyout: true, relativeDate: "1 minute ago" },
+        { accountName: "s1", priceAmount: 1, priceCurrency: "divine", isInstantBuyout: true, relativeDate: "2 hours ago" },
+        { accountName: "s2", priceAmount: 1, priceCurrency: "divine", isInstantBuyout: true, relativeDate: "3 hours ago" },
+      ],
+      rates,
+    );
+    expect(buyoutFreshTypo).toBeCloseTo(25, 5);
+
+    // Instant buyout: multi-divine market ignores lone low outlier (3d vs 8d, 8d, 10d -> 8d)
+    const buyoutMultiDiv = estimatePriceInChaos(
+      [
+        { accountName: "low", priceAmount: 3, priceCurrency: "divine", isInstantBuyout: true, relativeDate: "4 hours ago" },
+        { accountName: "s1", priceAmount: 8, priceCurrency: "divine", isInstantBuyout: true, relativeDate: "2 hours ago" },
+        { accountName: "s2", priceAmount: 8, priceCurrency: "divine", isInstantBuyout: true, relativeDate: "3 hours ago" },
+        { accountName: "s3", priceAmount: 10, priceCurrency: "divine", isInstantBuyout: true, relativeDate: "1 day ago" },
+      ],
+      rates,
+    );
+    expect(buyoutMultiDiv).toBeCloseTo(200, 5); // 8d * 25c = 200c
+
+    // Own listing (isMine) excluded when external sellers exist
+    const excludeMine = estimatePriceInChaos(
+      [
+        { accountName: "me", priceAmount: 1, priceCurrency: "divine", isMine: true, isInstantBuyout: true },
+        { accountName: "other1", priceAmount: 7, priceCurrency: "chaos", isInstantBuyout: true, relativeDate: "1 hour ago" },
+        { accountName: "other2", priceAmount: 8, priceCurrency: "chaos", isInstantBuyout: true, relativeDate: "2 hours ago" },
+      ],
+      rates,
+    );
+    expect(excludeMine).toBeCloseTo(7.5, 5);
+
     expect(formatShortChaosPrice(12.4, rates)).toBe("12c");
     expect(formatShortChaosPrice(25, rates)).toBe("1d");
     expect(formatShortChaosPrice(37.5, rates)).toBe("1.5d");
@@ -566,6 +764,50 @@ describe("stash grid detector", () => {
       }
     }
     expect(detectOccupiedCells(fullGrid, size, size, rect, 12)).toHaveLength(144);
+  });
+
+  it("detects flat low-variance blue/red diagonal-item corners without letting them poison textured empty background", () => {
+    const size = 240;
+    const cell = size / 12;
+    const rect = { x: 0, y: 0, width: size, height: size };
+    const buf = Buffer.alloc(size * size * 4);
+
+    // Fill all 144 cells with neutral-grey textured clover empty background (RGB ~6, std ~3.2)
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const clover = (x + y) % 3 === 0 ? 11 : 4;
+        const off = (y * size + x) * 4;
+        buf[off] = clover;
+        buf[off + 1] = clover;
+        buf[off + 2] = clover;
+        buf[off + 3] = 255;
+      }
+    }
+
+    // Paint 16 flat low-variance dark-blue/dark-red item corners (std ~0.5 < empty clover std!)
+    // so they exceed 10% of the grid (14 cells) and would poison a variance-only background sample.
+    const paintFlatCell = (col: number, row: number, r: number, g: number, b: number) => {
+      for (let y = row * cell; y < (row + 1) * cell; y++) {
+        for (let x = col * cell; x < (col + 1) * cell; x++) {
+          const off = (y * size + x) * 4;
+          buf[off] = b;
+          buf[off + 1] = g;
+          buf[off + 2] = r;
+          buf[off + 3] = 255;
+        }
+      }
+    };
+    const expected: Array<{ col: number; row: number }> = [];
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4; c++) {
+        const isRed = r >= 2;
+        paintFlatCell(c, r, isRed ? 41 : 4, isRed ? 11 : 4, isRed ? 21 : 30);
+        expected.push({ col: c, row: r });
+      }
+    }
+
+    const detected = detectOccupiedCells(buf, size, size, rect, 12);
+    expect(detected).toEqual(expected);
   });
 
   it("auto-aligns to a folder-shifted 12x12 stash grid and falls back cleanly on blank frames", () => {

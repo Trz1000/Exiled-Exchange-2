@@ -349,6 +349,7 @@ export function detectOccupiedCells(
     meanR: number;
     meanG: number;
     meanB: number;
+    chroma: number;
     stdLuma: number;
     lumaRange: number;
   }
@@ -411,15 +412,21 @@ export function detectOccupiedCells(
       lumas.sort((a, b) => a - b);
       const p10 = lumas[Math.floor((count - 1) * 0.1)];
       const p90 = lumas[Math.floor((count - 1) * 0.9)];
+      const meanR = sumR / count;
+      const meanG = sumG / count;
+      const meanB = sumB / count;
       const meanL = sumL / count;
       const variance = Math.max(0, sumLSq / count - meanL * meanL);
+      const chroma =
+        Math.max(meanR, meanG, meanB) - Math.min(meanR, meanG, meanB);
 
       stats.push({
         col,
         row,
-        meanR: sumR / count,
-        meanG: sumG / count,
-        meanB: sumB / count,
+        meanR,
+        meanG,
+        meanB,
+        chroma,
         stdLuma: Math.sqrt(variance),
         lumaRange: p90 - p10,
       });
@@ -428,33 +435,42 @@ export function detectOccupiedCells(
 
   if (stats.length === 0) return [];
 
-  // Quietest 10% of cells represent the empty-slot background (capped for 100%-full tabs)
+  // Quietest & most neutral-grey 10% of cells represent the empty-slot background.
+  // Weighting chroma prevents flat blue/red item corner tiles (e.g. diagonal bows, whose
+  // uniform tint has lower luma std than empty clover tiles) from poisoning the background.
   const byQuietness = [...stats].sort(
     (a, b) =>
-      a.stdLuma + a.lumaRange * 0.25 - (b.stdLuma + b.lumaRange * 0.25),
+      a.chroma * 2.5 +
+      a.stdLuma +
+      a.lumaRange * 0.25 -
+      (b.chroma * 2.5 + b.stdLuma + b.lumaRange * 0.25),
   );
   const bgCount = Math.max(1, Math.floor(byQuietness.length * 0.1));
   let bgR = 0;
   let bgG = 0;
   let bgB = 0;
+  let bgChroma = 0;
   let bgStd = 0;
   let bgRange = 0;
   for (let i = 0; i < bgCount; i++) {
     bgR += byQuietness[i].meanR;
     bgG += byQuietness[i].meanG;
     bgB += byQuietness[i].meanB;
+    bgChroma += byQuietness[i].chroma;
     bgStd += byQuietness[i].stdLuma;
     bgRange += byQuietness[i].lumaRange;
   }
   bgR /= bgCount;
   bgG /= bgCount;
   bgB /= bgCount;
+  bgChroma = Math.min(6, bgChroma / bgCount);
   bgStd = Math.min(13, bgStd / bgCount);
   bgRange = Math.min(30, bgRange / bgCount);
 
   const rangeThreshold = bgRange + 20;
   const stdThreshold = bgStd + 8.5;
-  const colorThreshold = 16;
+  const colorThreshold = 14;
+  const chromaThreshold = bgChroma + 10;
 
   const occupied: StashCellCoord[] = [];
   for (const s of stats) {
@@ -466,7 +482,8 @@ export function detectOccupiedCells(
     if (
       s.lumaRange >= rangeThreshold ||
       s.stdLuma >= stdThreshold ||
-      colorDist >= colorThreshold
+      colorDist >= colorThreshold ||
+      s.chroma >= chromaThreshold
     ) {
       occupied.push({ col: s.col, row: s.row });
     }

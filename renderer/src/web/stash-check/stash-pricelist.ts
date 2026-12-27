@@ -21,8 +21,11 @@ import {
 import type { RateLimiter } from "@/web/price-check/trade/RateLimiter";
 import {
   buildSmartStashPlan,
+  relaxSmartStashPlan,
+  type PriceLookupFn,
   type SmartStashPlan,
 } from "./smart-filter";
+import { getCurrencyDetailsId } from "@/web/price-check/trends/getDetailsId";
 import type { StashPriceCheckWidget } from "./widget";
 
 export type StashItemStatus =
@@ -55,6 +58,7 @@ export interface StashEvaluatedItem {
   keptStatLabels: string[];
   error?: string;
   plan?: SmartStashPlan;
+  relaxStep?: 0 | 1 | 2;
 }
 
 const DEFAULT_REGION: StashGridRegion = {
@@ -94,11 +98,14 @@ export function hasRateLimitHeadroom(
 
 /**
  * Converts a trade listing price to Chaos Orbs using live poe.ninja rates.
+ * Falls back to poe.ninja currency lookup for non-core currencies (annul, regal,
+ * perfect-exalted-orb, etc.) when `findPrice` is provided.
  */
 export function listingToChaos(
   amount: number,
   currency: string,
   rates: ExchangeRates,
+  findPrice?: PriceLookupFn,
 ): number | null {
   if (!Number.isFinite(amount) || amount <= 0) return null;
   const c = currency.toLowerCase().trim();
@@ -116,49 +123,142 @@ export function listingToChaos(
     }
     return null;
   }
+  if (findPrice && chaosPerDiv && chaosPerDiv > 0) {
+    const details = getCurrencyDetailsId(c);
+    const entry = findPrice(details);
+    if (entry && Number.isFinite(entry.primaryValue) && entry.primaryValue > 0) {
+      return amount * entry.primaryValue * chaosPerDiv;
+    }
+  }
   return null;
 }
 
+function isFreshListing(relativeDate?: string): boolean {
+  if (!relativeDate) return false;
+  const s = relativeDate.toLowerCase();
+  if (s.includes("second") || s.includes("just now") || s.includes("a minute")) {
+    return true;
+  }
+  const m = s.match(/(\d+)\s*minute/);
+  return Boolean(m && Number(m[1]) < 15);
+}
+
+function isStaleListing(relativeDate?: string): boolean {
+  if (!relativeDate) return false;
+  const s = relativeDate.toLowerCase();
+  return (
+    s.includes("hour") ||
+    s.includes("day") ||
+    s.includes("week") ||
+    s.includes("month")
+  );
+}
+
 /**
- * Estimates a robust Chaos Orb price from fetched trade results:
+ * Estimates a realistic Chaos Orb market sell price from fetched trade results:
  * - Drops gone / unpriced listings
+ * - Excludes own (`isMine`) listings whenever other sellers exist
  * - Collapses duplicate accounts (keeps cheapest per seller)
- * - Filters extreme low outliers (< 55% of 3rd-cheapest seller when >= 4 sellers)
- * - Returns 3rd-cheapest (>= 4 sellers) or median of up to 5 cheapest sellers
+ * - Uses instant-buyout (`securable`) logic when listings are instant buyout:
+ *   only discards a single extreme snipe/typo (`< 25%` of 2nd seller, or `< 55%`
+ *   when listed `< 15 min` ago), respects a stale (`>= 1h`) buyout sitting below
+ *   a >= 2x price cliff (e.g. 7c vs 1d), and never double-shifts past 2nd seller
+ * - For whisper-trade listings, guards against up to 2 low price-fixers cleanly
+ *   without double-shifting
  */
 export function estimatePriceInChaos(
-  results: readonly Pick<
+  results: readonly (Pick<
     PricingResult,
     "accountName" | "priceAmount" | "priceCurrency" | "gone"
-  >[],
+  > &
+    Partial<Pick<PricingResult, "isMine" | "isInstantBuyout" | "relativeDate">>)[],
   rates: ExchangeRates,
+  findPrice?: PriceLookupFn,
 ): number | null {
-  const bestBySeller = new Map<string, number>();
-
-  for (const res of results) {
-    if (res.gone) continue;
-    const chaos = listingToChaos(res.priceAmount, res.priceCurrency, rates);
-    if (chaos == null || chaos <= 0) continue;
-    const seller = res.accountName || `anon:${bestBySeller.size}`;
-    const prev = bestBySeller.get(seller);
-    if (prev == null || chaos < prev) {
-      bestBySeller.set(seller, chaos);
-    }
+  interface SellerQuote {
+    chaos: number;
+    isInstantBuyout: boolean;
+    fresh: boolean;
+    stale: boolean;
   }
 
-  let prices = Array.from(bestBySeller.values()).sort((a, b) => a - b);
-  if (prices.length === 0) return null;
-
-  if (prices.length >= 4) {
-    const anchor = prices[2];
-    const filtered = prices.filter((p) => p >= anchor * 0.55);
-    if (filtered.length >= 3) {
-      prices = filtered;
+  const collectQuotes = (excludeMine: boolean) => {
+    const bestBySeller = new Map<string, SellerQuote>();
+    for (const res of results) {
+      if (res.gone) continue;
+      if (excludeMine && res.isMine) continue;
+      const chaos = listingToChaos(
+        res.priceAmount,
+        res.priceCurrency,
+        rates,
+        findPrice,
+      );
+      if (chaos == null || chaos <= 0) continue;
+      const seller = res.accountName || `anon:${bestBySeller.size}`;
+      const prev = bestBySeller.get(seller);
+      if (prev == null || chaos < prev.chaos) {
+        bestBySeller.set(seller, {
+          chaos,
+          isInstantBuyout: Boolean(res.isInstantBuyout),
+          fresh: isFreshListing(res.relativeDate),
+          stale: isStaleListing(res.relativeDate),
+        });
+      }
     }
-    return prices.length >= 3 ? prices[2] : median(prices.slice(0, 5));
+    return Array.from(bestBySeller.values()).sort((a, b) => a.chaos - b.chaos);
+  };
+
+  let quotes = collectQuotes(true);
+  if (quotes.length === 0) {
+    quotes = collectQuotes(false);
+  }
+  if (quotes.length === 0) return null;
+  if (quotes.length === 1) return quotes[0].chaos;
+
+  const isBuyoutMarket = quotes[0].isInstantBuyout;
+
+  if (isBuyoutMarket) {
+    // Instant buyouts cannot be fake price-fixed; only drop a single extreme snipe/typo.
+    if (
+      quotes[0].chaos < quotes[1].chaos * 0.25 ||
+      (quotes[0].chaos < quotes[1].chaos * 0.55 && quotes[0].fresh)
+    ) {
+      quotes = quotes.slice(1);
+    }
+    if (quotes.length === 1) return quotes[0].chaos;
+    // If a stale (>= 1h) sub-divine instant buyout (>= 2c) sits below a >= 2x cliff
+    // (e.g. a 7c coin unsold for hours in front of a 1 div dump-tab wall), that buyout
+    // IS the competitive floor. In multi-divine markets, keep seller #2 to ignore lone low rolls.
+    const subDivineCap =
+      rates.chaos && rates.chaos > 0 ? rates.chaos * 0.85 : Infinity;
+    if (
+      quotes[0].stale &&
+      quotes[0].chaos >= 2 &&
+      quotes[0].chaos < subDivineCap &&
+      quotes[1].chaos >= quotes[0].chaos * 2.0
+    ) {
+      return quotes[0].chaos;
+    }
+    if (quotes.length === 2) {
+      return (quotes[0].chaos + quotes[1].chaos) / 2;
+    }
+    return quotes[1].chaos;
   }
 
-  return median(prices.slice(0, 5));
+  // Non-buyout (whisper-trade) market: drop up to 2 extreme low price-fixers without double-shifting
+  if (quotes.length >= 4) {
+    const anchor = quotes[2].chaos;
+    const filtered = quotes.filter((q) => q.chaos >= anchor * 0.55);
+    if (filtered.length >= 2) {
+      quotes = filtered;
+    }
+    if (quotes.length === 2) {
+      return (quotes[0].chaos + quotes[1].chaos) / 2;
+    }
+    return quotes[1].chaos;
+  }
+
+  return median(quotes.map((q) => q.chaos).slice(0, 5));
 }
 
 export function formatShortChaosPrice(
@@ -490,17 +590,52 @@ export const useStashPriceCheck = createGlobalState(() => {
 
         try {
           const league = leagues.selectedId.value ?? "Standard";
+          const step = entry.relaxStep ?? 0;
+          const activeQuery =
+            step === 0
+              ? {
+                  filters: entry.plan.filters,
+                  stats: entry.plan.stats,
+                  keptStatLabels: entry.plan.keptStatLabels,
+                  label: null as string | null,
+                }
+              : relaxSmartStashPlan(entry.parsed, entry.plan, step);
+
+          if (!activeQuery) {
+            entry.status =
+              entry.plan.kind === "base-trade-search" ? "base" : "no-match";
+            triggerRef(items);
+            continue;
+          }
+
+          const tryQueueRelaxed = (): boolean => {
+            if (step >= 2 || !entry.parsed || !entry.plan) return false;
+            const nextStep = (step + 1) as 1 | 2;
+            const nextPlan = relaxSmartStashPlan(
+              entry.parsed,
+              entry.plan,
+              nextStep,
+            );
+            if (!nextPlan) return false;
+            entry.relaxStep = nextStep;
+            entry.status = "queued";
+            triggerRef(items);
+            return true;
+          };
+
           const req = createTradeRequest(
-            entry.plan.filters,
-            entry.plan.stats,
+            activeQuery.filters,
+            activeQuery.stats,
             entry.parsed,
           );
           const searchRes = await requestTradeResultList(req, league);
           if (runGen !== generation) break;
 
           if (searchRes.total === 0 || searchRes.result.length === 0) {
+            if (tryQueueRelaxed()) continue;
             entry.totalHits = 0;
-            entry.status = entry.plan.kind === "base-trade-search" ? "base" : "no-match";
+            entry.status =
+              entry.plan.kind === "base-trade-search" ? "base" : "no-match";
             triggerRef(items);
             continue;
           }
@@ -511,16 +646,44 @@ export const useStashPriceCheck = createGlobalState(() => {
           });
           if (runGen !== generation) break;
 
+          // If all returned non-gone results belong to the user's own account,
+          // relax once to find real external market comparables before settling.
+          const externalPriced = fetched.filter(
+            (r) => !r.gone && !r.isMine && r.priceAmount > 0,
+          );
+          if (externalPriced.length === 0 && tryQueueRelaxed()) {
+            continue;
+          }
+
           entry.totalHits = searchRes.total;
           const estimated = estimatePriceInChaos(
             fetched,
             poeninja.allRates.value,
+            (q) => poeninja.findPriceByQuery(q),
           );
+          const chaosPerDiv = poeninja.allRates.value.chaos ?? 0;
+          // Guard against a lone mirror/meme listing (>= 100 div from a single seller)
+          // on strict primary searches by relaxing once for realistic comparables.
+          if (
+            step === 0 &&
+            externalPriced.length === 1 &&
+            estimated != null &&
+            chaosPerDiv > 0 &&
+            estimated >= chaosPerDiv * 100 &&
+            tryQueueRelaxed()
+          ) {
+            continue;
+          }
           if (estimated != null) {
             entry.chaosPrice = estimated;
+            if (activeQuery.label) {
+              entry.reason = activeQuery.label;
+              entry.keptStatLabels = activeQuery.keptStatLabels;
+            }
             entry.status =
               entry.plan.kind === "base-trade-search" ? "base" : "priced";
           } else {
+            if (tryQueueRelaxed()) continue;
             entry.status =
               entry.plan.kind === "base-trade-search" ? "base" : "no-match";
           }

@@ -29,6 +29,7 @@ import {
   findParchmentRightEdge,
   hasDarkTooltipOcclusion,
   hasParchmentPanel,
+  hasRuneshapeBookStructure,
   isLineOnParchment,
 } from "../../../main/src/expedition/pixel-analysis";
 
@@ -821,6 +822,71 @@ describe("expedition pixel analysis (main-process image helpers)", () => {
     const shortStats = analyzeParchmentCrop(shortPanel, w, h);
     expect(shortStats.upperWarmRatio).toBeGreaterThanOrEqual(0.24);
     expect(hasParchmentPanel(shortPanel, w, h, 0.25)).toBe(true);
+  });
+
+  it("rejects patchy sandy Atlas/desert terrain while accepting structured Runeshape books", () => {
+    const w = 480;
+    const h = 640;
+
+    // 1. Patchy Atlas desert map (~35% warm sand in center/diagonal, dark mountains/water around it, 0 horizontal dividers)
+    const atlas = Buffer.alloc(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const off = (y * w + x) * 4;
+        // Diagonal sandy desert patch + rocky mountains/water elsewhere
+        const inSand =
+          x > w * 0.2 &&
+          x < w * 0.78 &&
+          y > h * 0.22 &&
+          y < h * 0.72 &&
+          (x + y) % 5 !== 0;
+        if (inSand) {
+          atlas[off] = 155;
+          atlas[off + 1] = 195;
+          atlas[off + 2] = 225;
+        } else {
+          atlas[off] = 65;
+          atlas[off + 1] = 75;
+          atlas[off + 2] = 70;
+        }
+        atlas[off + 3] = 255;
+      }
+    }
+    const atlasAnalysis = analyzeParchmentCrop(atlas, w, h);
+    expect(atlasAnalysis.warmRatio).toBeGreaterThan(0.2);
+    expect(atlasAnalysis.horizontalDividers).toBe(0);
+    expect(hasRuneshapeBookStructure(atlasAnalysis, false)).toBe(false);
+    expect(hasRuneshapeBookStructure(atlasAnalysis, true)).toBe(false);
+
+    // 2. Real Runeshape Combinations book: full parchment interior + horizontal dark row dividers
+    const book = Buffer.alloc(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const off = (y * w + x) * 4;
+        const inBook = x >= 24 && x <= 420 && y >= 40 && y <= 580;
+        const isDivider =
+          inBook && y >= 90 && y <= 340 && (y - 90) % 42 === 0;
+        if (isDivider) {
+          book[off] = 75;
+          book[off + 1] = 95;
+          book[off + 2] = 110;
+        } else if (inBook) {
+          book[off] = 185;
+          book[off + 1] = 210;
+          book[off + 2] = 228;
+        } else {
+          book[off] = 28;
+          book[off + 1] = 30;
+          book[off + 2] = 34;
+        }
+        book[off + 3] = 255;
+      }
+    }
+    const bookAnalysis = analyzeParchmentCrop(book, w, h);
+    expect(bookAnalysis.horizontalDividers).toBeGreaterThanOrEqual(4);
+    expect(bookAnalysis.minQuadRatio).toBeGreaterThan(0.75);
+    expect(hasRuneshapeBookStructure(bookAnalysis, false)).toBe(true);
+    expect(hasRuneshapeBookStructure(bookAnalysis, true)).toBe(true);
   });
 
   it("detects dark hover tooltips and ignores shimmer outside the interior strip hash", () => {

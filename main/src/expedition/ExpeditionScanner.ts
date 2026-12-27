@@ -21,6 +21,7 @@ import {
   findParchmentRightEdge,
   hasDarkTooltipOcclusion,
   hasParchmentPanel,
+  hasRuneshapeBookStructure,
   isLineOnParchment,
   type OcrLineBox,
 } from "./pixel-analysis";
@@ -94,6 +95,7 @@ export class ExpeditionScanner {
   private scanning = false;
   private pendingManualScan = false;
   private lastHash: number | null = null;
+  private lastNegativeHash: number | null = null;
   private lastPreGateLogAt = 0;
   private hasLoggedConfig = false;
   private lockedScan: LockedScanState | null = null;
@@ -146,6 +148,7 @@ export class ExpeditionScanner {
     this.poeWindow.on("active-change", (isActive) => {
       if (!isActive) {
         this.stopPolling();
+        this.lastNegativeHash = null;
         if (this.wasPanelOpen) {
           this.emitClosed(false);
         }
@@ -157,6 +160,7 @@ export class ExpeditionScanner {
     this.server.onEventAnyClient("CLIENT->MAIN::expedition-scan", (e) => {
       if (e.action === "clear") {
         this.lastHash = null;
+        this.lastNegativeHash = null;
         this.emitClosed(false);
       } else if (e.action === "scan") {
         void this.scanOnce(true);
@@ -228,6 +232,7 @@ export class ExpeditionScanner {
     if (!next.enabled) {
       this.stopPolling();
       this.lastHash = null;
+      this.lastNegativeHash = null;
       this.lockedScan = null;
       this.interactionDirty = false;
       this.reportedUnavailable = false;
@@ -245,6 +250,7 @@ export class ExpeditionScanner {
 
     if (regionChanged || modeChanged || enabledChanged) {
       this.lastHash = null;
+      this.lastNegativeHash = null;
       this.lockedScan = null;
       this.interactionDirty = false;
     }
@@ -385,16 +391,27 @@ export class ExpeditionScanner {
       }
 
       // Initial auto-open / manual scan pre-gate
+      let preCropHash: number | null = null;
       if (!spinnerShown) {
         const pre = this.capturePreGate(manual, t0);
         if (!pre.ok) return;
-        if (!manual && this.lastHash === pre.croppedHash) return;
-        this.emitScanning(manual, prevLocked, pre.estRightX);
-        spinnerShown = true;
-        if (!manual) {
+        if (
+          !manual &&
+          (this.lastHash === pre.croppedHash ||
+            this.lastNegativeHash === pre.croppedHash)
+        ) {
+          return;
+        }
+        preCropHash = pre.croppedHash;
+
+        // Only flash "Scanning..." upfront on explicit manual scans; on unconfirmed auto-open,
+        // wait until Pass 1 OCR confirms actual panel rows so Atlas/desert screens never flash.
+        if (manual) {
+          this.emitScanning(true, prevLocked, pre.estRightX);
+          spinnerShown = true;
+        } else {
           await sleep(OPEN_SETTLE_DELAY_MS);
           if (this.shouldAbortAutoScan()) {
-            this.emitClosed(false);
             return;
           }
         }
@@ -419,11 +436,22 @@ export class ExpeditionScanner {
               error: attempt1.error,
             });
           } else if (attempt1.closed) {
-            this.emitClosed(manual);
+            if (!manual && !this.wasPanelOpen && preCropHash !== null) {
+              // Cache negative frame hash so a static non-panel screen never re-OCRs in a loop
+              this.lastNegativeHash = preCropHash;
+            }
+            if (spinnerShown || this.wasPanelOpen || manual) {
+              this.emitClosed(manual);
+            }
           }
           return;
         }
         frame1 = attempt1.frame;
+        this.lastNegativeHash = null;
+        if (!spinnerShown) {
+          this.emitScanning(false, prevLocked, frame1.panelRightX);
+          spinnerShown = true;
+        }
       }
 
       // Wait and confirm with Pass 2 (and optional Pass 3 tie-breaker) before locking
@@ -689,14 +717,13 @@ export class ExpeditionScanner {
     }
 
     if (!manual) {
-      const minWarm = this.config.customRegion ? 0.1 : 0.16;
-      if (
-        !hasParchmentPanel(cropped.data, cropped.width, cropped.height, minWarm)
-      ) {
+      const isCustom = Boolean(this.config.customRegion);
+      if (!hasRuneshapeBookStructure(analysis, isCustom)) {
         this.logPreGateThrottled(
-          `info [Expedition] Auto pre-gate: bounds=${bounds.width}x${bounds.height} pillarLeftX=${pillarLeftX} crop=${rect.x},${rect.y} ${rect.width}x${rect.height} warm=${(analysis.warmRatio * 100).toFixed(1)}% upperWarm=${(analysis.upperWarmRatio * 100).toFixed(1)}% hdrIvory=${(analysis.hdrIvoryRatio * 100).toFixed(1)}% allBlack=${analysis.allBlack} meanRGB=(${analysis.meanR},${analysis.meanG},${analysis.meanB}) minWarm=${(minWarm * 100).toFixed(0)}%`,
+          `info [Expedition] Auto pre-gate: bounds=${bounds.width}x${bounds.height} pillarLeftX=${pillarLeftX} crop=${rect.x},${rect.y} ${rect.width}x${rect.height} warm=${(analysis.warmRatio * 100).toFixed(1)}% hdrIvory=${(analysis.hdrIvoryRatio * 100).toFixed(1)}% minQuad=${(analysis.minQuadRatio * 100).toFixed(1)}% solidRow=${(analysis.solidRowRatio * 100).toFixed(1)}% dividers=${analysis.horizontalDividers}`,
         );
         this.lastHash = null;
+        this.lastNegativeHash = null;
         this.lockedScan = null;
         if (this.wasPanelOpen) {
           this.emitClosed(false);
@@ -758,10 +785,20 @@ export class ExpeditionScanner {
       };
     }
     if (!manual) {
-      const minWarm = this.config.customRegion ? 0.1 : 0.16;
-      if (
-        !hasParchmentPanel(cropped.data, cropped.width, cropped.height, minWarm)
-      ) {
+      const isCustom = Boolean(this.config.customRegion);
+      if (this.wasPanelOpen) {
+        const minWarm = isCustom ? 0.1 : 0.16;
+        if (
+          !hasParchmentPanel(
+            cropped.data,
+            cropped.width,
+            cropped.height,
+            minWarm,
+          )
+        ) {
+          return { ok: false, closed: true };
+        }
+      } else if (!hasRuneshapeBookStructure(analysis, isCustom)) {
         return { ok: false, closed: true };
       }
     }
@@ -1088,6 +1125,6 @@ function buildPanelSignature(rows: readonly ExpeditionOcrRow[]): string {
     .join("|");
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
 }

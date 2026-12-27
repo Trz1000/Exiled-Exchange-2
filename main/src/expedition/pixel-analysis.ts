@@ -32,6 +32,14 @@ export interface ParchmentCropAnalysis {
   warmRatio: number;
   upperWarmRatio: number;
   hdrIvoryRatio: number;
+  /** Fraction of sampled horizontal rows in the book interior with >= 65% parchment/ivory */
+  solidRowRatio: number;
+  /** Fraction of sampled horizontal rows in the upper book with >= 70% parchment/ivory */
+  upperSolidRowRatio: number;
+  /** Minimum parchment/ivory ratio across the 4 quadrants of the book interior */
+  minQuadRatio: number;
+  /** Count of crisp straight horizontal dark row-strip dividers between bright parchment */
+  horizontalDividers: number;
   allBlack: boolean;
   meanR: number;
   meanG: number;
@@ -315,6 +323,10 @@ export function analyzeParchmentCrop(
       warmRatio: 0,
       upperWarmRatio: 0,
       hdrIvoryRatio: 0,
+      solidRowRatio: 0,
+      upperSolidRowRatio: 0,
+      minQuadRatio: 0,
+      horizontalDividers: 0,
       allBlack: false,
       meanR: 0,
       meanG: 0,
@@ -343,9 +355,28 @@ export function analyzeParchmentCrop(
   let sumG = 0;
   let sumB = 0;
 
+  // Book-interior rectangular bounds for structural uniformity checks
+  const bookX0 = Math.floor(width * 0.12);
+  const bookX1 = Math.floor(width * 0.76);
+  const bookY0 = Math.floor(height * 0.14);
+  const bookY1 = Math.floor(height * 0.78);
+  const bookMidX = Math.floor((bookX0 + bookX1) / 2);
+  const bookMidY = Math.floor((bookY0 + bookY1) / 2);
+
+  const quadHits = [0, 0, 0, 0];
+  const quadTotals = [0, 0, 0, 0];
+  let bookRows = 0;
+  let solidRows = 0;
+  let upperBookRows = 0;
+  let upperSolidRows = 0;
+
   for (let y = yStart; y < yEnd; y += stepY) {
     const rowOff = y * stride;
     const inUpper = y >= upperYStart && y <= upperYEnd;
+    const inBookY = y >= bookY0 && y < bookY1;
+    let rowBookTot = 0;
+    let rowBookHit = 0;
+
     for (let x = xStart; x < xEnd; x += stepX) {
       const off = rowOff + x * 4;
       const b = cropBgra[off];
@@ -357,27 +388,162 @@ export function analyzeParchmentCrop(
       sumB += b;
       if (r > 5 || g > 5 || b > 5) nonBlack++;
       const isWarm = isParchmentPixel(b, g, r);
+      const isIvory = !isWarm && isHdrIvoryPixel(b, g, r);
       if (isWarm) {
         warm++;
-      } else if (isHdrIvoryPixel(b, g, r)) {
+      } else if (isIvory) {
         hdrIvory++;
       }
       if (inUpper) {
         upperTotal++;
         if (isWarm) upperWarm++;
       }
+      if (inBookY && x >= bookX0 && x < bookX1) {
+        const hit = isWarm || isIvory ? 1 : 0;
+        rowBookTot++;
+        rowBookHit += hit;
+        const qIdx = (x >= bookMidX ? 1 : 0) + (y >= bookMidY ? 2 : 0);
+        quadTotals[qIdx]++;
+        quadHits[qIdx] += hit;
+      }
+    }
+
+    if (rowBookTot > 0) {
+      const frac = rowBookHit / rowBookTot;
+      bookRows++;
+      if (frac >= 0.65) solidRows++;
+      if (inUpper) {
+        upperBookRows++;
+        if (frac >= 0.7) upperSolidRows++;
+      }
     }
   }
+
+  let minQuadRatio = 1;
+  let hasQuad = false;
+  for (let q = 0; q < 4; q++) {
+    if (quadTotals[q] > 0) {
+      hasQuad = true;
+      const r = quadHits[q] / quadTotals[q];
+      if (r < minQuadRatio) minQuadRatio = r;
+    }
+  }
+  if (!hasQuad) minQuadRatio = 0;
+
+  const horizontalDividers = countHorizontalRowDividers(cropBgra, width, height);
 
   return {
     warmRatio: total > 0 ? warm / total : 0,
     upperWarmRatio: upperTotal > 0 ? upperWarm / upperTotal : 0,
     hdrIvoryRatio: total > 0 ? hdrIvory / total : 0,
+    solidRowRatio: bookRows > 0 ? solidRows / bookRows : 0,
+    upperSolidRowRatio: upperBookRows > 0 ? upperSolidRows / upperBookRows : 0,
+    minQuadRatio,
+    horizontalDividers,
     allBlack: total > 0 && nonBlack === 0,
     meanR: total > 0 ? Math.round(sumR / total) : 0,
     meanG: total > 0 ? Math.round(sumG / total) : 0,
     meanB: total > 0 ? Math.round(sumB / total) : 0,
   };
+}
+
+/**
+ * Counts crisp straight horizontal dark row-strip divider lines spanning the middle of the
+ * book (`x in [25%..75%]`, `y in [12%..65%]`) bounded by bright parchment above and below.
+ * Real Runeshape Combinations panels produce 2-9 dividers; sandy Atlas/desert terrain produces 0.
+ */
+function countHorizontalRowDividers(
+  cropBgra: Buffer,
+  width: number,
+  height: number,
+): number {
+  const dx0 = Math.floor(width * 0.25);
+  const dx1 = Math.floor(width * 0.75);
+  const dy0 = Math.floor(height * 0.12);
+  const dy1 = Math.floor(height * 0.65);
+  const spanY = dy1 - dy0;
+  if (dx1 - dx0 < 24 || spanY < 16) return 0;
+
+  const stride = width * 4;
+  const sampleCount = 24;
+  const xs: number[] = [];
+  for (let i = 0; i < sampleCount; i++) {
+    xs.push(Math.round(dx0 + ((dx1 - dx0) * i) / (sampleCount - 1)));
+  }
+
+  const avgLum = new Float32Array(spanY);
+  const darkFrac = new Float32Array(spanY);
+
+  for (let i = 0; i < spanY; i++) {
+    const rowOff = (dy0 + i) * stride;
+    let sum = 0;
+    let dark = 0;
+    for (let j = 0; j < sampleCount; j++) {
+      const off = rowOff + xs[j] * 4;
+      const lum =
+        (cropBgra[off + 2] * 3 + cropBgra[off + 1] * 6 + cropBgra[off]) / 10;
+      sum += lum;
+      if (lum < 158) dark++;
+    }
+    avgLum[i] = sum / sampleCount;
+    darkFrac[i] = dark / sampleCount;
+  }
+
+  const minSpacing = Math.max(12, Math.floor(height * 0.025));
+  let count = 0;
+  let lastY = -minSpacing;
+
+  for (let i = 4; i < spanY - 4; i++) {
+    if (darkFrac[i] < 0.68) continue;
+    const above = Math.max(avgLum[i - 4], avgLum[i - 3], avgLum[i - 2]);
+    const below = Math.max(avgLum[i + 2], avgLum[i + 3], avgLum[i + 4]);
+    if (above - avgLum[i] >= 22 && below - avgLum[i] >= 22) {
+      if (i - lastY >= minSpacing) {
+        count++;
+        lastY = i;
+      }
+    }
+  }
+
+  return count;
+}
+
+/**
+ * Strict structural gate for initial auto-open detection.
+ * Rejects sandy/beige Atlas map terrain and desert combat backgrounds (which have patchy
+ * warm color with 0 horizontal row dividers and low quadrant uniformity) while accepting
+ * real Runeshape Combinations books across SDR, HDR, and custom regions.
+ */
+export function hasRuneshapeBookStructure(
+  analysis: ParchmentCropAnalysis,
+  isCustomRegion = false,
+): boolean {
+  if (analysis.allBlack) return false;
+  if (analysis.warmRatio < 0.04) return false;
+  const totalParchment = analysis.warmRatio + analysis.hdrIvoryRatio;
+
+  // Path A: Full Runeshape Combinations parchment book fills all 4 interior quadrants cleanly
+  // (Real books: total >= 0.72, minQuad >= 0.75, solidRow >= 0.85, dividers >= 2;
+  //  Atlas desert: total <= 0.42, minQuad <= 0.35, solidRow <= 0.15, dividers = 0)
+  const minTotal = isCustomRegion ? 0.4 : 0.48;
+  const minQuad = isCustomRegion ? 0.35 : 0.45;
+  if (
+    totalParchment >= minTotal &&
+    analysis.minQuadRatio >= minQuad &&
+    (analysis.horizontalDividers >= 1 || analysis.solidRowRatio >= 0.7)
+  ) {
+    return true;
+  }
+
+  // Path B: Short / tightly cropped custom panel with multiple crisp horizontal row dividers
+  if (
+    analysis.horizontalDividers >= 2 &&
+    analysis.upperSolidRowRatio >= 0.45
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 /**

@@ -48,7 +48,8 @@ if ($Package) {
   $origPkg = Get-Content -Raw $pkgPath
   try {
     $upstreamVer = (ConvertFrom-Json $origPkg).version
-    $forkVer = "$upstreamVer-fork.local"
+    # Leading 0 sorts below numeric -fork.<N> releases in SemVer so local builds auto-update to CI releases
+    $forkVer = "$upstreamVer-fork.0.local"
     $updated = $origPkg -replace '"version"\s*:\s*"[^"]+"', "`"version`": `"$forkVer`""
     Set-Content -Path $pkgPath -Value $updated -NoNewline
     npx electron-builder build --config electron-builder-fork.yml --win --publish never

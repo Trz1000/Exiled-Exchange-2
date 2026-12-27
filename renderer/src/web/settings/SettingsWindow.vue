@@ -142,6 +142,7 @@ import SettingsItemSearch from "../item-search/settings-item-search.vue";
 import SettingsLeveling from "../leveling/settings-leveling.vue";
 import SettingsLibrary from "../library/settings-library.vue";
 import SettingsExpedition from "../expedition-overlay/settings-expedition.vue";
+import SettingsStashCheck from "../stash-check/settings-stash-check.vue";
 import { disableWidget, enableWidget, findWidget } from "./utils";
 
 function shuffle<T>(array: T[]): T[] {
@@ -351,11 +352,19 @@ function menuByType(type?: string) {
       return [[SettingsLibrary]];
     case "expedition-overlay":
       return [[SettingsExpedition]];
+    case "stash-price-check":
+      return [[SettingsStashCheck]];
     default:
       return [
         [SettingsHotkeys, SettingsChat],
         [SettingsGeneral],
-        [SettingsPricecheck, SettingsMaps, SettingsItemcheck, SettingsExpedition],
+        [
+          SettingsPricecheck,
+          SettingsMaps,
+          SettingsItemcheck,
+          SettingsExpedition,
+          SettingsStashCheck,
+        ],
         [SettingsLeveling],
         [SettingsHelp, SettingsDebug, SettingsAbout],
       ];

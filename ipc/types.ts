@@ -13,6 +13,42 @@ export interface ExpeditionHostConfig {
   customRegion: ExpeditionCaptureRegion | null;
 }
 
+export interface StashGridRegion {
+  /** Normalized 0..1 coordinates relative to the game client area */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface StashCheckHostConfig {
+  gridMode: "auto" | "12" | "24";
+  hoverDelayMs: number;
+  customRegion: StashGridRegion | null;
+}
+
+export interface StashSnapshotItem {
+  col: number;
+  row: number;
+  clipboard: string;
+}
+
+export interface StashSnapshotProgress {
+  phase: "detecting" | "scanning";
+  scanned: number;
+  total: number;
+  found: number;
+}
+
+export interface StashSnapshotResult {
+  cancelled: boolean;
+  gridSize: 12 | 24;
+  region: StashGridRegion;
+  items: StashSnapshotItem[];
+  elapsedMs: number;
+  error?: string;
+}
+
 export interface ExpeditionOcrRow {
   text: string;
   /** Normalized 0..1 coordinates relative to game client bounds */
@@ -60,6 +96,7 @@ export interface HostConfig {
   initialDelay: number;
   hideOverlayOnBlur: boolean;
   expedition?: ExpeditionHostConfig;
+  stashCheck?: StashCheckHostConfig;
 }
 
 export interface ShortcutAction {
@@ -144,7 +181,10 @@ export type IpcEvent =
   | IpcWriteToFile
   | IpcReparseLog
   | IpcExpeditionScan
-  | IpcExpeditionResult;
+  | IpcExpeditionResult
+  | IpcStashSnapshot
+  | IpcStashSnapshotProgress
+  | IpcStashSnapshotResult;
 
 export type IpcEventPayload<
   Name extends IpcEvent["name"],
@@ -269,6 +309,23 @@ type IpcExpeditionScan = Event<
 type IpcExpeditionResult = Event<
   "MAIN->OVERLAY::expedition-result",
   ExpeditionScanResult
+>;
+
+type IpcStashSnapshot = Event<
+  "CLIENT->MAIN::stash-snapshot",
+  {
+    action: "snapshot" | "cancel";
+  }
+>;
+
+type IpcStashSnapshotProgress = Event<
+  "MAIN->OVERLAY::stash-snapshot-progress",
+  StashSnapshotProgress
+>;
+
+type IpcStashSnapshotResult = Event<
+  "MAIN->OVERLAY::stash-snapshot-result",
+  StashSnapshotResult
 >;
 
 type IpcUpdaterState = Event<"MAIN->CLIENT::updater-state", UpdateInfo>;

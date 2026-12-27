@@ -496,7 +496,7 @@ describe("expedition overlay - pricing, smart currency & gilded rune matching", 
     );
 
     const upgraded = actualConfig.__testExports.upgradeConfig(legacy);
-    expect(upgraded.forkConfigVersion).toBe(2);
+    expect(upgraded.forkConfigVersion).toBeGreaterThanOrEqual(2);
     const widget = upgraded.widgets.find(
       (w) => w.wmType === "expedition-overlay",
     ) as { enabled?: boolean; mode?: string; wmFlags: string[]; wmWants: string } | undefined;

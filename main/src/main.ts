@@ -17,6 +17,7 @@ import { HttpProxy } from "./proxy";
 import { installExtension, VUEJS_DEVTOOLS } from "electron-devtools-installer";
 import { FileWriter } from "./host-files/FileWriter";
 import { ExpeditionScanner } from "./expedition/ExpeditionScanner";
+import { StashScanner } from "./stash-check/StashScanner";
 
 if (!app.requestSingleInstanceLock()) {
   app.exit();
@@ -101,8 +102,15 @@ let tray: AppTray;
           poeWindow,
           overlay,
         );
+        const stashScanner = new StashScanner(
+          logger,
+          eventPipe,
+          poeWindow,
+          overlay,
+        );
         app.on("before-quit", () => {
           expeditionScanner.dispose();
+          stashScanner.dispose();
         });
         const shortcuts = await Shortcuts.create(
           logger,
@@ -133,6 +141,7 @@ let tray: AppTray;
             tray.overlayKey = cfg.overlayKey;
             fileWriter.restart(cfg.libraryAlpha, cfg.libraryOutputPath);
             expeditionScanner.updateConfig(cfg.expedition);
+            stashScanner.updateConfig(cfg.stashCheck);
           },
         );
         uIOhook.start();

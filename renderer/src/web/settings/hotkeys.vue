@@ -38,6 +38,7 @@ import {
 import { PriceCheckWidget, DelveGridWidget } from "@/web/overlay/interfaces";
 import { ItemCheckWidget } from "../item-check/widget.js";
 import type { ExpeditionOverlayWidget } from "../expedition-overlay/widget";
+import type { StashPriceCheckWidget } from "../stash-check/widget";
 
 import UiRadio from "@/web/ui/UiRadio.vue";
 import HotkeysGeneric, { HotkeySchema } from "../settings/HotkeysGeneric.vue";
@@ -59,6 +60,10 @@ const hotkeys = computed<HotkeySchema[]>(() => {
   )!;
   const expeditionWidget = findWidget<ExpeditionOverlayWidget>(
     "expedition-overlay",
+    props.config,
+  );
+  const stashCheckWidget = findWidget<StashPriceCheckWidget>(
+    "stash-price-check",
     props.config,
   );
   const list: HotkeySchema[] = [
@@ -107,6 +112,21 @@ const hotkeys = computed<HotkeySchema[]>(() => {
         {
           translationKey: "expedition_overlay.scan_hotkey",
           config: _configModelValue(expeditionWidget, "scanKey"),
+        },
+      ],
+    });
+  }
+  if (stashCheckWidget) {
+    list.push({
+      translationKey: "stash_check.name",
+      items: [
+        {
+          translationKey: "stash_check.snapshot_hotkey",
+          config: _configModelValue(stashCheckWidget, "snapshotKey"),
+        },
+        {
+          translationKey: "stash_check.toggle_overlay_hotkey",
+          config: _configModelValue(stashCheckWidget, "toggleOverlayKey"),
         },
       ],
     });

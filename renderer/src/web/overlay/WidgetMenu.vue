@@ -54,7 +54,51 @@
           t(":always_show")
         }}</ui-toggle>
       </div>
-      <div v-else class="px-1 pb-1">
+      <div v-else class="flex flex-col gap-1 px-1 pb-1">
+        <div class="flex items-center gap-1 text-xs">
+          <button
+            type="button"
+            class="whitespace-nowrap rounded border border-gray-700 bg-gray-800 px-2 py-1 text-gray-200 hover:bg-gray-700"
+            :disabled="stash.isSnapshotting.value"
+            @click="stash.startSnapshot()"
+          >
+            <i class="fas fa-camera mr-1" />{{
+              stash.isSnapshotting.value
+                ? t("stash_check.snapshotting")
+                : t("stash_check.snapshot_btn")
+            }}
+          </button>
+          <button
+            v-if="stash.hasSnapshot.value"
+            type="button"
+            class="whitespace-nowrap rounded border px-2 py-1 tabular-nums"
+            :class="
+              stash.overlayApplied.value
+                ? 'border-green-500 bg-green-900/60 text-green-200 hover:bg-green-900'
+                : 'border-gray-600 bg-gray-800 text-gray-100 hover:bg-gray-700'
+            "
+            @click="stash.toggleOverlay()"
+          >
+            {{
+              stash.overlayApplied.value
+                ? t("stash_check.hide_overlay_btn")
+                : t("stash_check.apply_overlay_btn")
+            }}
+            <span class="ml-1 text-gray-300">
+              {{ stash.doneCount.value }}/{{ stash.totalCount.value }} ·
+              {{ stash.hitCount.value }}
+            </span>
+          </button>
+          <button
+            v-if="stash.hasSnapshot.value"
+            type="button"
+            class="rounded border border-gray-700 bg-gray-800 px-1.5 py-1 text-red-400 hover:bg-gray-700"
+            :title="t('stash_check.clear')"
+            @click="stash.clearSnapshot()"
+          >
+            <i class="fas fa-times" />
+          </button>
+        </div>
         <textarea
           class="block resize-none rounded bg-gray-700 px-2 py-1.5"
           rows="1"
@@ -81,6 +125,7 @@ import { registry } from "./widget-registry";
 import { Host } from "@/web/background/IPC";
 import Widget from "./Widget.vue";
 import { useI18nNs } from "@/web/i18n";
+import { useStashPriceCheck } from "@/web/stash-check/stash-pricelist";
 
 export default defineComponent({
   widget: {
@@ -112,6 +157,8 @@ export default defineComponent({
   },
   setup(props) {
     const wm = inject<WidgetManager>("wm")!;
+    const stash = useStashPriceCheck();
+    stash.attachListeners();
 
     const widgets = computed(() => {
       return wm.widgets.value
@@ -139,6 +186,7 @@ export default defineComponent({
 
     return {
       t,
+      stash,
       widgets,
       instantiableWidgets: computed(() => {
         return registry.widgets

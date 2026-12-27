@@ -12,6 +12,10 @@ import {
   ExpeditionOverlayWidget,
   createDefaultExpeditionWidget,
 } from "./expedition-overlay/widget";
+import {
+  StashPriceCheckWidget,
+  createDefaultStashCheckWidget,
+} from "./stash-check/widget";
 
 const _config = shallowRef<Config | null>(null);
 let _lastSavedConfig: Config | null = null;
@@ -166,7 +170,7 @@ export interface Config {
 
 export const defaultConfig = (): Config => ({
   configVersion: 37,
-  forkConfigVersion: 2,
+  forkConfigVersion: 3,
   overlayKey: "Shift + Space",
   overlayBackground: "rgba(129, 139, 149, 0.15)",
   overlayBackgroundClose: true,
@@ -741,13 +745,34 @@ function upgradeConfig(_config: Config): Config {
     config.forkConfigVersion = 2;
   }
 
-  // Strip transient calibration flag so it can never persist across restarts
+  if ((config.forkConfigVersion ?? 0) < 3) {
+    const hasStashCheck = config.widgets.some(
+      (w) => w.wmType === "stash-price-check",
+    );
+    if (!hasStashCheck) {
+      config.widgets.push({
+        ...createDefaultStashCheckWidget(),
+        wmId: Math.max(0, ...config.widgets.map((_) => _.wmId)) + 1,
+      });
+    }
+    config.forkConfigVersion = 3;
+  }
+
+  // Strip transient calibration flags so they can never persist across restarts
   for (const w of config.widgets) {
     if (w.wmType === "expedition-overlay" && Array.isArray(w.wmFlags)) {
       w.wmFlags = w.wmFlags.filter(
         (flag: string) => flag !== "expedition::calibrating",
       );
       if (!w.enabled && w.wmWants === "show") {
+        w.wmWants = "hide";
+      }
+    }
+    if (w.wmType === "stash-price-check" && Array.isArray(w.wmFlags)) {
+      w.wmFlags = w.wmFlags.filter(
+        (flag: string) => flag !== "stash-check::calibrating",
+      );
+      if (w.wmWants === "show") {
         w.wmWants = "hide";
       }
     }
@@ -863,6 +888,23 @@ function getConfigForHost(): HostConfig {
       keepModKeys: true,
     });
   }
+  const stashCheck = AppConfig("stash-price-check") as
+    | StashPriceCheckWidget
+    | undefined;
+  if (stashCheck?.snapshotKey) {
+    actions.push({
+      shortcut: stashCheck.snapshotKey,
+      action: { type: "trigger-event", target: "stash-snapshot" },
+      keepModKeys: true,
+    });
+  }
+  if (stashCheck?.toggleOverlayKey) {
+    actions.push({
+      shortcut: stashCheck.toggleOverlayKey,
+      action: { type: "trigger-event", target: "stash-overlay-toggle" },
+      keepModKeys: true,
+    });
+  }
   for (const command of config.commands) {
     if (command.hotkey) {
       actions.push({
@@ -943,6 +985,13 @@ function getConfigForHost(): HostConfig {
           mode: expedition.mode,
           pollIntervalMs: expedition.pollIntervalMs,
           customRegion: expedition.customRegion,
+        }
+      : undefined,
+    stashCheck: stashCheck
+      ? {
+          gridMode: stashCheck.gridMode,
+          hoverDelayMs: stashCheck.hoverDelayMs,
+          customRegion: stashCheck.customRegion,
         }
       : undefined,
   };

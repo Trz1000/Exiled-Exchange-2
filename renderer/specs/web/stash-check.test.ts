@@ -1138,6 +1138,7 @@ function createTestHarness(overrides?: Partial<StashPriceCheckDeps>) {
 
   const store = createStashPriceCheckStore({
     now: () => clock,
+    requestTimeoutMs: 0,
     sleep: async (ms) => {
       clock += ms;
     },
@@ -1648,5 +1649,45 @@ describe("stash multi-tab queue", () => {
     // Clear all -> next is Tab 1
     h.store.clearAllTabs();
     expect(h.store.nextTabNumber.value).toBe(1);
+  });
+
+  it("times out a stalled trade request instead of freezing subsequent queued items", async () => {
+    let callCount = 0;
+    const h = createTestHarness({
+      requestTimeoutMs: 25,
+      requestTradeResultList: () => {
+        callCount++;
+        if (callCount === 1) {
+          return new Promise<SearchResult>(() => {});
+        }
+        return Promise.resolve({ id: "t2", total: 2, result: ["z1", "z2"] });
+      },
+      requestResults: () =>
+        Promise.resolve([
+          makeResult("z1", 18, "s1"),
+          makeResult("z2", 20, "s2"),
+        ]),
+    });
+
+    h.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Sapphire Ring", 36) },
+        { col: 1, row: 0, clipboard: makeRareRingClipboard("Emerald Ring", 40) },
+      ]),
+    );
+    await flushMicrotasks();
+
+    // First call never resolves -> times out at 25ms and advances cleanly to item 2
+    expect(callCount).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    await flushMicrotasks();
+
+    expect(callCount).toBe(2);
+    h.store.toggleTabOverlay(h.store.tabs.value[0].id);
+    expect(h.store.items.value[0].status).toBe("error");
+    expect(h.store.items.value[0].error).toBe("Trade search timed out");
+    expect(h.store.items.value[1].status).toBe("priced");
+    expect(h.store.items.value[1].chaosPrice).toBeCloseTo(19, 5);
+    expect(h.store.isProcessing.value).toBe(false);
   });
 });

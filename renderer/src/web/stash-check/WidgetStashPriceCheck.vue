@@ -32,6 +32,47 @@
       <span class="rounded bg-gray-800 px-1 font-mono text-gray-400">Esc</span>
     </div>
 
+    <!-- Live background pricing status pill when overlay is visible in-game -->
+    <div
+      v-else-if="
+        stash.overlayApplied.value &&
+        stash.activeTab.value &&
+        stash.activeTab.value.queuedCount > 0 &&
+        !wm.active.value &&
+        !isCalibrating
+      "
+      class="widget-default-style fixed right-3 top-3 flex items-center gap-2 border border-blue-500/80 px-3 py-1.5 text-xs text-gray-100"
+      style="background: rgba(26, 32, 44, 0.95)"
+    >
+      <i
+        v-if="stash.activeTab.value.queueState === 'queued'"
+        class="fas fa-clock text-yellow-300"
+      />
+      <i v-else class="fas fa-circle-notch fa-spin text-blue-400" />
+      <span class="font-semibold text-gray-100">
+        {{ stash.activeTab.value.label }}
+      </span>
+      <span class="tabular-nums text-gray-300">
+        {{ stash.doneCount.value }}/{{ stash.totalCount.value }}
+      </span>
+      <span
+        v-if="
+          stash.activeTab.value.queueState === 'queued' &&
+          stash.processingTab.value
+        "
+        class="text-yellow-300"
+      >
+        {{ t("stash_check.queued_behind", [stash.processingTab.value.label]) }}
+      </span>
+      <span v-else-if="stash.checkingName.value" class="text-blue-200">
+        Checking {{ stash.checkingName.value }}…
+      </span>
+      <span v-else-if="stash.pausedReason.value" class="text-yellow-300">
+        {{ stash.pausedReason.value }}
+      </span>
+      <span v-else class="text-blue-200">Pricing queued items…</span>
+    </div>
+
     <!-- Completion / error toast -->
     <div
       v-if="stash.completionToast.value && !isCalibrating"
@@ -548,6 +589,20 @@ function badgeLabel(item: StashEvaluatedItem): string {
 function cellTooltip(item: StashEvaluatedItem): string {
   const lines = [item.name];
   const meta: string[] = [];
+  if (item.status === "checking") {
+    meta.push("Checking trade listings…");
+  } else if (item.status === "queued") {
+    if (
+      stash.activeTab.value?.queueState === "queued" &&
+      stash.processingTab.value
+    ) {
+      meta.push(`Queued behind ${stash.processingTab.value.label}`);
+    } else if (stash.pausedReason.value) {
+      meta.push(`Queued · ${stash.pausedReason.value}`);
+    } else {
+      meta.push("Queued for price check");
+    }
+  }
   if (item.chaosPrice != null) {
     meta.push(`~${formatShortChaosPrice(item.chaosPrice, poeninja.allRates.value)}`);
   }

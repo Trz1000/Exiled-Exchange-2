@@ -590,7 +590,7 @@
     "low_short": "low",
     "skip_short": "skip",
     "checking_badge": "Checking",
-    "wait_badge": "Wait",
+    "wait_badge": "Queue",
     "low_badge": "Low",
     "skip_badge": "Skip",
     "no_match": "No match",

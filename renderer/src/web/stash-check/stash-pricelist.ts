@@ -72,6 +72,7 @@ const DEFAULT_REGION: StashGridRegion = {
 
 const MANUAL_PAUSE_MS = 12_000;
 const TOAST_DURATION_MS = 8_000;
+const REQUEST_TIMEOUT_MS = 30_000;
 const MIN_PACE_SECONDS = 5;
 const MAX_PACE_SECONDS = 60;
 
@@ -320,6 +321,7 @@ export interface StashTabSummary {
 export interface StashPriceCheckDeps {
   requestTradeResultList: typeof requestTradeResultList;
   requestResults: typeof requestResults;
+  requestTimeoutMs: number;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
   hasHeadroom: () => boolean;
@@ -396,6 +398,7 @@ export function createStashPriceCheckStore(
   const defaultDeps: StashPriceCheckDeps = {
     requestTradeResultList,
     requestResults,
+    requestTimeoutMs: REQUEST_TIMEOUT_MS,
     sleep,
     now: () => Date.now(),
     hasHeadroom: () =>
@@ -859,7 +862,11 @@ export function createStashPriceCheckStore(
             activeQuery.stats,
             entry.parsed,
           );
-          const searchRes = await deps.requestTradeResultList(req, league);
+          const searchRes = await withTimeout(
+            deps.requestTradeResultList(req, league),
+            deps.requestTimeoutMs,
+            "Trade search timed out",
+          );
           if (runGen !== generation) break;
           if (!isTabAlive(currentTab)) continue;
 
@@ -874,9 +881,13 @@ export function createStashPriceCheckStore(
           }
 
           const slice = searchRes.result.slice(0, 10);
-          const fetched = await deps.requestResults(searchRes.id, slice, {
-            accountName: deps.getAccountName(),
-          });
+          const fetched = await withTimeout(
+            deps.requestResults(searchRes.id, slice, {
+              accountName: deps.getAccountName(),
+            }),
+            deps.requestTimeoutMs,
+            "Trade fetch timed out",
+          );
           if (runGen !== generation) break;
           if (!isTabAlive(currentTab)) continue;
 
@@ -993,6 +1004,7 @@ export function createStashPriceCheckStore(
     if (rawTabs.value.some((t) => t.id === tabId)) {
       activeTabId.value = tabId;
       lastOverlayTabId = tabId;
+      ensureLoopRunning();
     }
   }
 
@@ -1000,6 +1012,7 @@ export function createStashPriceCheckStore(
     if (rawTabs.value.some((t) => t.id === tabId)) {
       activeTabId.value = tabId;
       lastOverlayTabId = tabId;
+      ensureLoopRunning();
     }
   }
 
@@ -1023,6 +1036,7 @@ export function createStashPriceCheckStore(
         : rawTabs.value[0].id;
     activeTabId.value = preferred;
     lastOverlayTabId = preferred;
+    ensureLoopRunning();
   }
 
   function removeTab(tabId: number) {
@@ -1099,4 +1113,27 @@ export const useStashPriceCheck = createGlobalState(() =>
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  message: string,
+): Promise<T> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return promise;
+  }
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
 }

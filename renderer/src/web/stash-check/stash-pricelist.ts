@@ -1,6 +1,8 @@
 import { computed, shallowRef, triggerRef } from "vue";
 import { createGlobalState } from "@vueuse/core";
 import type {
+  IpcEvent,
+  IpcEventPayload,
   StashGridRegion,
   StashSnapshotProgress,
   StashSnapshotResult,
@@ -283,14 +285,144 @@ function median(sorted: number[]): number {
   return n % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-export const useStashPriceCheck = createGlobalState(() => {
-  const poeninja = usePoeninja();
-  const leagues = useLeagues();
+export type StashTabQueueState = "processing" | "queued" | "done";
 
-  const items = shallowRef<StashEvaluatedItem[]>([]);
-  const gridSize = shallowRef<12 | 24>(12);
-  const region = shallowRef<StashGridRegion>({ ...DEFAULT_REGION });
-  const overlayApplied = shallowRef(false);
+export interface StashTabSnapshot {
+  id: number;
+  tabNumber: number;
+  label: string;
+  createdAt: number;
+  gridSize: 12 | 24;
+  region: StashGridRegion;
+  items: StashEvaluatedItem[];
+  hadQueuedInRun: boolean;
+  completionNotified: boolean;
+}
+
+export interface StashTabSummary {
+  id: number;
+  tabNumber: number;
+  label: string;
+  gridSize: 12 | 24;
+  totalCount: number;
+  doneCount: number;
+  queuedCount: number;
+  hitCount: number;
+  baseCount: number;
+  noMatchCount: number;
+  trimmedCount: number;
+  skippedCount: number;
+  queueState: StashTabQueueState;
+  isActiveOverlay: boolean;
+  checkingName: string | null;
+}
+
+export interface StashPriceCheckDeps {
+  requestTradeResultList: typeof requestTradeResultList;
+  requestResults: typeof requestResults;
+  sleep: (ms: number) => Promise<void>;
+  now: () => number;
+  hasHeadroom: () => boolean;
+  getWidget: () => StashPriceCheckWidget | undefined;
+  getPriceCheckConfig: () => PriceCheckWidget | undefined;
+  getAccountName: () => string;
+  getLeague: () => string;
+  getRates: () => ExchangeRates;
+  findPrice: PriceLookupFn;
+  queuePricesFetch: () => void;
+  sendSnapshotAction: (action: "snapshot" | "cancel") => void;
+  onHostEvent: <Name extends IpcEvent["name"]>(
+    name: Name,
+    cb: (payload: IpcEventPayload<Name>) => void,
+  ) => void;
+}
+
+function isPendingStatus(status: StashItemStatus): boolean {
+  return status === "queued" || status === "checking";
+}
+
+function hasPendingItems(tab: StashTabSnapshot): boolean {
+  return tab.items.some((it) => isPendingStatus(it.status));
+}
+
+function countTabStats(tab: StashTabSnapshot, minChaos: number) {
+  let doneCount = 0;
+  let queuedCount = 0;
+  let hitCount = 0;
+  let baseCount = 0;
+  let noMatchCount = 0;
+  let trimmedCount = 0;
+  let skippedCount = 0;
+  let checkingName: string | null = null;
+
+  for (const it of tab.items) {
+    if (isPendingStatus(it.status)) {
+      queuedCount++;
+      if (it.status === "checking" && checkingName === null) {
+        checkingName = it.name;
+      }
+    } else {
+      doneCount++;
+    }
+    if (
+      it.status === "priced" &&
+      it.chaosPrice != null &&
+      it.chaosPrice >= minChaos
+    ) {
+      hitCount++;
+    }
+    if (it.status === "base") baseCount++;
+    if (it.status === "no-match") noMatchCount++;
+    if (it.status === "trimmed") trimmedCount++;
+    if (it.status === "skipped") skippedCount++;
+  }
+
+  return {
+    totalCount: tab.items.length,
+    doneCount,
+    queuedCount,
+    hitCount,
+    baseCount,
+    noMatchCount,
+    trimmedCount,
+    skippedCount,
+    checkingName,
+  };
+}
+
+export function createStashPriceCheckStore(
+  overrides?: Partial<StashPriceCheckDeps>,
+) {
+  const defaultDeps: StashPriceCheckDeps = {
+    requestTradeResultList,
+    requestResults,
+    sleep,
+    now: () => Date.now(),
+    hasHeadroom: () =>
+      hasRateLimitHeadroom(RATE_LIMIT_RULES.SEARCH) &&
+      hasRateLimitHeadroom(RATE_LIMIT_RULES.FETCH),
+    getWidget: () => AppConfig<StashPriceCheckWidget>("stash-price-check"),
+    getPriceCheckConfig: () => AppConfig<PriceCheckWidget>("price-check"),
+    getAccountName: () => AppConfig().accountName,
+    getLeague: () => useLeagues().selectedId.value ?? "Standard",
+    getRates: () => usePoeninja().allRates.value,
+    findPrice: (q) => usePoeninja().findPriceByQuery(q),
+    queuePricesFetch: () => usePoeninja().queuePricesFetch(),
+    sendSnapshotAction: (action) => {
+      Host.sendEvent({
+        name: "CLIENT->MAIN::stash-snapshot",
+        payload: { action },
+      });
+    },
+    onHostEvent: (name, cb) => {
+      Host.onEvent(name, cb);
+    },
+  };
+  const deps: StashPriceCheckDeps = { ...defaultDeps, ...overrides };
+
+  const rawTabs = shallowRef<StashTabSnapshot[]>([]);
+  const activeTabId = shallowRef<number | null>(null);
+  const itemRevision = shallowRef(0);
   const isSnapshotting = shallowRef(false);
   const snapshotProgress = shallowRef<StashSnapshotProgress | null>(null);
   const isProcessing = shallowRef(false);
@@ -298,56 +430,124 @@ export const useStashPriceCheck = createGlobalState(() => {
   const completionToast = shallowRef<string | null>(null);
   const lastError = shallowRef<string | null>(null);
 
+  let lastOverlayTabId: number | null = null;
+  let nextId = 1;
   let manualPauseUntil = 0;
   let lastApiCallAt = 0;
   let retryAfterUntil = 0;
   let loopRunning = false;
   let generation = 0;
-  let hadQueuedInRun = false;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let listenersAttached = false;
 
-  const getWidget = () =>
-    AppConfig<StashPriceCheckWidget>("stash-price-check");
+  function commitTabChanges() {
+    itemRevision.value++;
+    triggerRef(rawTabs);
+  }
 
-  const totalCount = computed(() => items.value.length);
-  const doneCount = computed(
-    () =>
-      items.value.filter(
-        (it) => it.status !== "queued" && it.status !== "checking",
-      ).length,
+  function isTabAlive(tab: StashTabSnapshot): boolean {
+    return rawTabs.value.some((t) => t.id === tab.id);
+  }
+
+  function findNextQueued(): { tab: StashTabSnapshot; itemIdx: number } | null {
+    for (const tab of rawTabs.value) {
+      const itemIdx = tab.items.findIndex((it) => it.status === "queued");
+      if (itemIdx !== -1) return { tab, itemIdx };
+    }
+    return null;
+  }
+
+  function findNextQueuedTab(): StashTabSnapshot | null {
+    return findNextQueued()?.tab ?? null;
+  }
+
+  const nextTabNumber = computed(() =>
+    rawTabs.value.length === 0
+      ? 1
+      : Math.max(...rawTabs.value.map((t) => t.tabNumber)) + 1,
   );
-  const queuedCount = computed(
-    () =>
-      items.value.filter(
-        (it) => it.status === "queued" || it.status === "checking",
-      ).length,
-  );
-  const hitCount = computed(() => {
-    const minChaos = getWidget()?.minPriceThresholdChaos ?? 5;
-    return items.value.filter(
-      (it) =>
-        it.status === "priced" &&
-        it.chaosPrice != null &&
-        it.chaosPrice >= minChaos,
-    ).length;
+
+  const processingTabId = computed<number | null>(() => {
+    if (itemRevision.value < 0) return null;
+    const checking = rawTabs.value.find((t) =>
+      t.items.some((it) => it.status === "checking"),
+    );
+    if (checking) return checking.id;
+    const queued = rawTabs.value.find((t) =>
+      t.items.some((it) => it.status === "queued"),
+    );
+    return queued?.id ?? null;
   });
-  const baseCount = computed(
-    () => items.value.filter((it) => it.status === "base").length,
+
+  const tabs = computed<StashTabSummary[]>(() => {
+    if (itemRevision.value < 0) return [];
+    const minChaos = deps.getWidget()?.minPriceThresholdChaos ?? 5;
+    const activeId = activeTabId.value;
+    const procId = processingTabId.value;
+    return rawTabs.value.map((tab) => {
+      const stats = countTabStats(tab, minChaos);
+      let queueState: StashTabQueueState;
+      if (stats.queuedCount === 0) {
+        queueState = "done";
+      } else if (tab.id === procId) {
+        queueState = "processing";
+      } else {
+        queueState = "queued";
+      }
+      return {
+        id: tab.id,
+        tabNumber: tab.tabNumber,
+        label: tab.label,
+        gridSize: tab.gridSize,
+        ...stats,
+        queueState,
+        isActiveOverlay: tab.id === activeId,
+      };
+    });
+  });
+
+  const activeTabRaw = computed<StashTabSnapshot | null>(() => {
+    const id = activeTabId.value;
+    if (id == null) return null;
+    return rawTabs.value.find((t) => t.id === id) ?? null;
+  });
+
+  const activeTab = computed<StashTabSummary | null>(() => {
+    const id = activeTabId.value;
+    if (id == null) return null;
+    return tabs.value.find((t) => t.id === id) ?? null;
+  });
+
+  const processingTab = computed<StashTabSummary | null>(
+    () => tabs.value.find((t) => t.queueState === "processing") ?? null,
   );
+
+  const queuedTabCount = computed(
+    () => tabs.value.filter((t) => t.queueState === "queued").length,
+  );
+
+  const items = computed<StashEvaluatedItem[]>(() => {
+    if (itemRevision.value < 0) return [];
+    return activeTabRaw.value ? [...activeTabRaw.value.items] : [];
+  });
+  const gridSize = computed<12 | 24>(() => activeTabRaw.value?.gridSize ?? 12);
+  const region = computed<StashGridRegion>(
+    () => activeTabRaw.value?.region ?? DEFAULT_REGION,
+  );
+  const overlayApplied = computed(() => activeTabRaw.value != null);
+  const hasSnapshot = computed(() => rawTabs.value.length > 0);
+
+  const totalCount = computed(() => activeTab.value?.totalCount ?? 0);
+  const doneCount = computed(() => activeTab.value?.doneCount ?? 0);
+  const queuedCount = computed(() => activeTab.value?.queuedCount ?? 0);
+  const hitCount = computed(() => activeTab.value?.hitCount ?? 0);
+  const baseCount = computed(() => activeTab.value?.baseCount ?? 0);
+  const noMatchCount = computed(() => activeTab.value?.noMatchCount ?? 0);
+  const trimmedCount = computed(() => activeTab.value?.trimmedCount ?? 0);
+  const skippedCount = computed(() => activeTab.value?.skippedCount ?? 0);
   const checkingName = computed(
-    () => items.value.find((it) => it.status === "checking")?.name ?? null,
+    () => processingTab.value?.checkingName ?? null,
   );
-  const noMatchCount = computed(
-    () => items.value.filter((it) => it.status === "no-match").length,
-  );
-  const trimmedCount = computed(
-    () => items.value.filter((it) => it.status === "trimmed").length,
-  );
-  const skippedCount = computed(
-    () => items.value.filter((it) => it.status === "skipped").length,
-  );
-  const hasSnapshot = computed(() => items.value.length > 0);
 
   function showToast(msg: string, ms = TOAST_DURATION_MS) {
     completionToast.value = msg;
@@ -358,15 +558,35 @@ export const useStashPriceCheck = createGlobalState(() => {
     }, ms);
   }
 
+  function maybeNotifyTabComplete(tab: StashTabSnapshot) {
+    if (!isTabAlive(tab)) return;
+    if (hasPendingItems(tab)) return;
+    if (!tab.hadQueuedInRun || tab.completionNotified) return;
+    tab.completionNotified = true;
+    if (deps.getWidget()?.showCompletionToast === false) return;
+
+    const minChaos = deps.getWidget()?.minPriceThresholdChaos ?? 5;
+    const stats = countTabStats(tab, minChaos);
+    const parts = [`${stats.hitCount} hits`, `${stats.baseCount} bases`];
+    if (stats.noMatchCount > 0) {
+      parts.push(`${stats.noMatchCount} no-match`);
+    }
+    const nextTab = findNextQueuedTab();
+    const suffix = nextTab ? ` — starting ${nextTab.label}` : "";
+    showToast(
+      `${tab.label} done (${tab.items.length} items): ${parts.join(" · ")}${suffix}`,
+    );
+  }
+
   function attachListeners() {
     if (listenersAttached) return;
     listenersAttached = true;
 
-    Host.onEvent("MAIN->OVERLAY::stash-snapshot-progress", (p) => {
+    deps.onHostEvent("MAIN->OVERLAY::stash-snapshot-progress", (p) => {
       snapshotProgress.value = p;
     });
 
-    Host.onEvent("MAIN->OVERLAY::stash-snapshot-result", (res) => {
+    deps.onHostEvent("MAIN->OVERLAY::stash-snapshot-result", (res) => {
       isSnapshotting.value = false;
       snapshotProgress.value = null;
       if (res.error) {
@@ -378,41 +598,39 @@ export const useStashPriceCheck = createGlobalState(() => {
       if (res.items.length > 0) {
         ingestSnapshot(res);
       } else if (!res.error && !res.cancelled) {
-        items.value = [];
-        overlayApplied.value = false;
         showToast("No items found in stash tab", 4000);
       }
     });
 
-    Host.onEvent("MAIN->CLIENT::item-text", (e) => {
+    deps.onHostEvent("MAIN->CLIENT::item-text", (e) => {
       if (e.target === "price-check") {
-        manualPauseUntil = Date.now() + MANUAL_PAUSE_MS;
+        manualPauseUntil = deps.now() + MANUAL_PAUSE_MS;
       }
     });
   }
 
-  function ingestSnapshot(res: StashSnapshotResult) {
-    generation++;
-    poeninja.queuePricesFetch();
+  function ingestSnapshot(res: StashSnapshotResult): StashTabSnapshot {
+    deps.queuePricesFetch();
 
-    const cfg = getWidget();
-    const pcCfg = AppConfig<PriceCheckWidget>("price-check");
-    const league = leagues.selectedId.value ?? "Standard";
+    const cfg = deps.getWidget();
+    const pcCfg = deps.getPriceCheckConfig();
+    const league = deps.getLeague();
     const listingType = pcCfg?.listingType ?? "securable";
     const minThreshold = cfg?.minPriceThresholdChaos ?? 5;
-    const rates = poeninja.allRates.value;
+    const rates = deps.getRates();
 
-    gridSize.value = res.gridSize;
-    region.value = { ...res.region };
-    overlayApplied.value = false;
+    const tabId = nextId++;
+    const tabNumber = nextTabNumber.value;
+    const label = `Tab ${tabNumber}`;
 
     const evaluated: StashEvaluatedItem[] = [];
     for (let i = 0; i < res.items.length; i++) {
       const raw = res.items[i];
+      const itemId = `${tabId}:${raw.col},${raw.row}-${i}`;
       const parsedRes = parseClipboard(raw.clipboard);
       if (parsedRes.isErr()) {
         evaluated.push({
-          id: `${raw.col},${raw.row}-${i}`,
+          id: itemId,
           col: raw.col,
           row: raw.row,
           w: 1,
@@ -435,12 +653,12 @@ export const useStashPriceCheck = createGlobalState(() => {
         league,
         listingType,
         minPriceThresholdChaos: minThreshold,
-        findPrice: (q) => poeninja.findPriceByQuery(q),
+        findPrice: deps.findPrice,
         rates,
       });
 
       const entry: StashEvaluatedItem = {
-        id: `${raw.col},${raw.row}-${i}`,
+        id: itemId,
         col: raw.col,
         row: raw.row,
         w: parsed.info.w ?? 1,
@@ -482,40 +700,66 @@ export const useStashPriceCheck = createGlobalState(() => {
       evaluated.push(entry);
     }
 
-    items.value = evaluated;
     const queued = evaluated.filter((e) => e.status === "queued").length;
     const instant = evaluated.filter(
       (e) => e.status === "priced" || e.status === "base",
     ).length;
-    const trimmed = evaluated.filter((e) => e.status === "trimmed").length;
-    const skipped = evaluated.filter((e) => e.status === "skipped").length;
-    hadQueuedInRun = queued > 0;
 
+    const tab: StashTabSnapshot = {
+      id: tabId,
+      tabNumber,
+      label,
+      createdAt: deps.now(),
+      gridSize: res.gridSize,
+      region: { ...res.region },
+      items: evaluated,
+      hadQueuedInRun: queued > 0,
+      completionNotified: queued === 0,
+    };
+
+    const ahead = rawTabs.value.find((t) => hasPendingItems(t));
+    rawTabs.value = [...rawTabs.value, tab];
+
+    const stats = countTabStats(tab, minThreshold);
     if (queued === 0) {
-      isProcessing.value = false;
-      pausedReason.value = null;
       if (cfg?.showCompletionToast !== false) {
-        const parts = [`${hitCount.value} hits`, `${baseCount.value} bases`];
-        if (trimmed > 0) parts.push(`${trimmed} low-roll`);
-        if (skipped > 0) parts.push(`${skipped} skipped`);
+        const parts = [`${stats.hitCount} hits`, `${stats.baseCount} bases`];
+        if (stats.trimmedCount > 0) parts.push(`${stats.trimmedCount} low-roll`);
+        if (stats.skippedCount > 0) parts.push(`${stats.skippedCount} skipped`);
         showToast(
-          `Scan complete (${evaluated.length} items): ${parts.join(" · ")}`,
+          `${tab.label} complete (${evaluated.length} items): ${parts.join(" · ")}`,
         );
       }
     } else {
       const parts = [`${queued} queued`];
       if (instant > 0) parts.push(`${instant} instant`);
-      if (trimmed > 0) parts.push(`${trimmed} low-roll`);
-      if (skipped > 0) parts.push(`${skipped} skipped`);
-      showToast(
-        `Snapshotted ${evaluated.length} items: ${parts.join(" · ")}`,
-        5000,
-      );
-      startLoop(generation).catch(() => {});
+      if (stats.trimmedCount > 0) parts.push(`${stats.trimmedCount} low-roll`);
+      if (stats.skippedCount > 0) parts.push(`${stats.skippedCount} skipped`);
+      if (ahead) {
+        showToast(
+          `${tab.label} queued behind ${ahead.label} (${evaluated.length} items): ${parts.join(" · ")}`,
+          5000,
+        );
+      } else {
+        showToast(
+          `${tab.label} snapshotted (${evaluated.length} items): ${parts.join(" · ")}`,
+          5000,
+        );
+      }
+      ensureLoopRunning();
     }
+
+    return tab;
   }
 
-  async function startLoop(runGen: number) {
+  function ensureLoopRunning() {
+    if (!findNextQueuedTab()) return;
+    isProcessing.value = true;
+    if (loopRunning) return;
+    runLoop(generation).catch(() => {});
+  }
+
+  async function runLoop(runGen: number) {
     if (loopRunning) return;
     loopRunning = true;
     isProcessing.value = true;
@@ -523,73 +767,59 @@ export const useStashPriceCheck = createGlobalState(() => {
     try {
       while (true) {
         if (runGen !== generation) break;
-        const nextIdx = items.value.findIndex((it) => it.status === "queued");
-        if (nextIdx === -1) {
+        const next = findNextQueued();
+        if (!next) {
           pausedReason.value = null;
-          if (hadQueuedInRun && getWidget()?.showCompletionToast !== false) {
-            const parts = [
-              `${hitCount.value} hits`,
-              `${baseCount.value} bases`,
-            ];
-            if (noMatchCount.value > 0) {
-              parts.push(`${noMatchCount.value} no-match`);
-            }
-            showToast(
-              `Stash pricing done (${totalCount.value} items): ${parts.join(" · ")}`,
-            );
-          }
-          hadQueuedInRun = false;
           break;
         }
 
         // Wait for manual price-check pause, retry backoff, pace delay, and rate-limit headroom
-        const now = Date.now();
+        const now = deps.now();
         if (now < manualPauseUntil) {
           pausedReason.value = "Paused for manual check";
-          await sleep(Math.min(1000, manualPauseUntil - now));
+          await deps.sleep(Math.min(1000, manualPauseUntil - now));
           continue;
         }
         if (now < retryAfterUntil) {
           const secs = Math.ceil((retryAfterUntil - now) / 1000);
           pausedReason.value = `Cooling down (${secs}s)`;
-          await sleep(Math.min(1000, retryAfterUntil - now));
+          await deps.sleep(Math.min(1000, retryAfterUntil - now));
           continue;
         }
 
         const paceSec = Math.min(
           MAX_PACE_SECONDS,
-          Math.max(MIN_PACE_SECONDS, getWidget()?.paceSeconds ?? 14),
+          Math.max(MIN_PACE_SECONDS, deps.getWidget()?.paceSeconds ?? 14),
         );
         const paceWaitMs = lastApiCallAt + paceSec * 1000 - now;
         if (paceWaitMs > 0) {
           pausedReason.value = `Throttled (${Math.ceil(paceWaitMs / 1000)}s)`;
-          await sleep(Math.min(1000, paceWaitMs));
+          await deps.sleep(Math.min(1000, paceWaitMs));
           continue;
         }
 
-        if (
-          !hasRateLimitHeadroom(RATE_LIMIT_RULES.SEARCH) ||
-          !hasRateLimitHeadroom(RATE_LIMIT_RULES.FETCH)
-        ) {
+        if (!deps.hasHeadroom()) {
           pausedReason.value = "Waiting for rate-limit headroom";
-          await sleep(1000);
+          await deps.sleep(1000);
           continue;
         }
 
         pausedReason.value = null;
-        const entry = items.value[nextIdx];
+        const currentTab = next.tab;
+        const entry = currentTab.items[next.itemIdx];
         if (!entry.parsed || !entry.plan?.filters || !entry.plan.stats) {
           entry.status = "skipped";
-          triggerRef(items);
+          commitTabChanges();
+          maybeNotifyTabComplete(currentTab);
           continue;
         }
 
         entry.status = "checking";
-        triggerRef(items);
-        lastApiCallAt = Date.now();
+        commitTabChanges();
+        lastApiCallAt = deps.now();
 
         try {
-          const league = leagues.selectedId.value ?? "Standard";
+          const league = deps.getLeague();
           const step = entry.relaxStep ?? 0;
           const activeQuery =
             step === 0
@@ -604,7 +834,8 @@ export const useStashPriceCheck = createGlobalState(() => {
           if (!activeQuery) {
             entry.status =
               entry.plan.kind === "base-trade-search" ? "base" : "no-match";
-            triggerRef(items);
+            commitTabChanges();
+            maybeNotifyTabComplete(currentTab);
             continue;
           }
 
@@ -619,7 +850,7 @@ export const useStashPriceCheck = createGlobalState(() => {
             if (!nextPlan) return false;
             entry.relaxStep = nextStep;
             entry.status = "queued";
-            triggerRef(items);
+            commitTabChanges();
             return true;
           };
 
@@ -628,23 +859,26 @@ export const useStashPriceCheck = createGlobalState(() => {
             activeQuery.stats,
             entry.parsed,
           );
-          const searchRes = await requestTradeResultList(req, league);
+          const searchRes = await deps.requestTradeResultList(req, league);
           if (runGen !== generation) break;
+          if (!isTabAlive(currentTab)) continue;
 
           if (searchRes.total === 0 || searchRes.result.length === 0) {
             if (tryQueueRelaxed()) continue;
             entry.totalHits = 0;
             entry.status =
               entry.plan.kind === "base-trade-search" ? "base" : "no-match";
-            triggerRef(items);
+            commitTabChanges();
+            maybeNotifyTabComplete(currentTab);
             continue;
           }
 
           const slice = searchRes.result.slice(0, 10);
-          const fetched = await requestResults(searchRes.id, slice, {
-            accountName: AppConfig().accountName,
+          const fetched = await deps.requestResults(searchRes.id, slice, {
+            accountName: deps.getAccountName(),
           });
           if (runGen !== generation) break;
+          if (!isTabAlive(currentTab)) continue;
 
           // If all returned non-gone results belong to the user's own account,
           // relax once to find real external market comparables before settling.
@@ -655,13 +889,14 @@ export const useStashPriceCheck = createGlobalState(() => {
             continue;
           }
 
+          const rates = deps.getRates();
           entry.totalHits = searchRes.total;
           const estimated = estimatePriceInChaos(
             fetched,
-            poeninja.allRates.value,
-            (q) => poeninja.findPriceByQuery(q),
+            rates,
+            deps.findPrice,
           );
-          const chaosPerDiv = poeninja.allRates.value.chaos ?? 0;
+          const chaosPerDiv = rates.chaos ?? 0;
           // Guard against a lone mirror/meme listing (>= 100 div from a single seller)
           // on strict primary searches by relaxing once for realistic comparables.
           if (
@@ -687,37 +922,52 @@ export const useStashPriceCheck = createGlobalState(() => {
             entry.status =
               entry.plan.kind === "base-trade-search" ? "base" : "no-match";
           }
-          triggerRef(items);
+          commitTabChanges();
+          maybeNotifyTabComplete(currentTab);
         } catch (err) {
-          if (runGen !== generation) break;
           const msg = err instanceof Error ? err.message : String(err);
           const retryMatch = msg.match(/Retry after (\d+) seconds/i);
           if (retryMatch) {
             const waitSec = Number(retryMatch[1]);
-            retryAfterUntil = Date.now() + (waitSec + 2) * 1000;
+            retryAfterUntil = deps.now() + (waitSec + 2) * 1000;
+            if (runGen !== generation) break;
+            if (!isTabAlive(currentTab)) continue;
             entry.status = "queued";
-            triggerRef(items);
+            commitTabChanges();
           } else if (/rate limit/i.test(msg)) {
-            retryAfterUntil = Date.now() + 20_000;
+            retryAfterUntil = deps.now() + 20_000;
+            if (runGen !== generation) break;
+            if (!isTabAlive(currentTab)) continue;
             entry.status = "queued";
-            triggerRef(items);
+            commitTabChanges();
           } else {
+            if (runGen !== generation) break;
+            if (!isTabAlive(currentTab)) continue;
             entry.status = "error";
             entry.error = msg;
-            triggerRef(items);
+            commitTabChanges();
+            maybeNotifyTabComplete(currentTab);
           }
         }
       }
     } finally {
       loopRunning = false;
-      isProcessing.value = false;
-      pausedReason.value = null;
+      if (findNextQueuedTab()) {
+        ensureLoopRunning();
+      } else {
+        isProcessing.value = false;
+        pausedReason.value = null;
+      }
     }
   }
 
   function startSnapshot() {
     attachListeners();
     if (isSnapshotting.value) return;
+    if (activeTabId.value != null) {
+      lastOverlayTabId = activeTabId.value;
+      activeTabId.value = null;
+    }
     isSnapshotting.value = true;
     lastError.value = null;
     snapshotProgress.value = {
@@ -726,38 +976,91 @@ export const useStashPriceCheck = createGlobalState(() => {
       total: 0,
       found: 0,
     };
-    Host.sendEvent({
-      name: "CLIENT->MAIN::stash-snapshot",
-      payload: { action: "snapshot" },
-    });
+    deps.sendSnapshotAction("snapshot");
   }
 
   function cancelSnapshot() {
     if (!isSnapshotting.value) return;
-    Host.sendEvent({
-      name: "CLIENT->MAIN::stash-snapshot",
-      payload: { action: "cancel" },
-    });
+    deps.sendSnapshotAction("cancel");
+  }
+
+  function toggleTabOverlay(tabId: number) {
+    if (activeTabId.value === tabId) {
+      lastOverlayTabId = tabId;
+      activeTabId.value = null;
+      return;
+    }
+    if (rawTabs.value.some((t) => t.id === tabId)) {
+      activeTabId.value = tabId;
+      lastOverlayTabId = tabId;
+    }
+  }
+
+  function selectTabOverlay(tabId: number) {
+    if (rawTabs.value.some((t) => t.id === tabId)) {
+      activeTabId.value = tabId;
+      lastOverlayTabId = tabId;
+    }
+  }
+
+  function hideOverlay() {
+    if (activeTabId.value != null) {
+      lastOverlayTabId = activeTabId.value;
+      activeTabId.value = null;
+    }
   }
 
   function toggleOverlay() {
-    if (items.value.length === 0) return;
-    overlayApplied.value = !overlayApplied.value;
+    if (activeTabId.value != null) {
+      hideOverlay();
+      return;
+    }
+    if (rawTabs.value.length === 0) return;
+    const preferred =
+      lastOverlayTabId != null &&
+      rawTabs.value.some((t) => t.id === lastOverlayTabId)
+        ? lastOverlayTabId
+        : rawTabs.value[0].id;
+    activeTabId.value = preferred;
+    lastOverlayTabId = preferred;
   }
 
-  function clearSnapshot() {
+  function removeTab(tabId: number) {
+    if (!rawTabs.value.some((t) => t.id === tabId)) return;
+    const nextTabs = rawTabs.value.filter((t) => t.id !== tabId);
+    rawTabs.value = nextTabs;
+    if (activeTabId.value === tabId) activeTabId.value = null;
+    if (lastOverlayTabId === tabId) lastOverlayTabId = null;
+    if (nextTabs.length === 0) {
+      generation++;
+      isProcessing.value = false;
+      pausedReason.value = null;
+    } else if (!nextTabs.some((t) => hasPendingItems(t))) {
+      isProcessing.value = false;
+      pausedReason.value = null;
+    }
+  }
+
+  function clearAllTabs() {
     generation++;
-    items.value = [];
-    overlayApplied.value = false;
+    rawTabs.value = [];
+    activeTabId.value = null;
+    lastOverlayTabId = null;
     isProcessing.value = false;
     pausedReason.value = null;
     completionToast.value = null;
     lastError.value = null;
-    hadQueuedInRun = false;
   }
 
   return {
     attachListeners,
+    ingestSnapshot,
+    tabs,
+    activeTabId,
+    activeTab,
+    processingTab,
+    queuedTabCount,
+    nextTabNumber,
     items,
     gridSize,
     region,
@@ -780,10 +1083,19 @@ export const useStashPriceCheck = createGlobalState(() => {
     hasSnapshot,
     startSnapshot,
     cancelSnapshot,
+    toggleTabOverlay,
+    selectTabOverlay,
+    hideOverlay,
     toggleOverlay,
-    clearSnapshot,
+    removeTab,
+    clearAllTabs,
+    clearSnapshot: clearAllTabs,
   };
-});
+}
+
+export const useStashPriceCheck = createGlobalState(() =>
+  createStashPriceCheckStore(),
+);
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

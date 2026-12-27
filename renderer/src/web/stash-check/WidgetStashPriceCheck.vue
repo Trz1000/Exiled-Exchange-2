@@ -10,6 +10,12 @@
       style="background: rgba(26, 32, 44, 0.95)"
     >
       <i class="fas fa-circle-notch fa-spin text-blue-400" />
+      <span
+        v-if="stash.tabs.value.length > 0"
+        class="font-semibold text-blue-300"
+      >
+        Tab {{ stash.nextTabNumber.value }}:
+      </span>
       <span v-if="stash.snapshotProgress.value?.phase === 'detecting'">
         {{ t("stash_check.detecting_grid") }}
       </span>
@@ -38,11 +44,16 @@
 
     <!-- Stash tab overlay -->
     <template
-      v-if="stash.overlayApplied.value && stash.hasSnapshot.value && !isCalibrating"
+      v-if="
+        stash.overlayApplied.value &&
+        stash.hasSnapshot.value &&
+        !stash.isSnapshotting.value &&
+        !isCalibrating
+      "
     >
       <!-- Compact status strip above the grid when Shift+Space menu is active -->
       <div
-        v-if="wm.active.value"
+        v-if="wm.active.value && stash.activeTab.value"
         class="widget-default-style pointer-events-auto fixed flex items-center gap-2 border border-gray-600 px-2.5 py-1 text-xs text-gray-200"
         :style="{
           left: `${(stash.region.value.x * 100).toFixed(3)}%`,
@@ -50,6 +61,38 @@
           background: 'rgba(26, 32, 44, 0.95)',
         }"
       >
+        <div
+          v-if="stash.tabs.value.length > 1"
+          class="flex items-center gap-1"
+        >
+          <button
+            v-for="tab in stash.tabs.value"
+            :key="tab.id"
+            type="button"
+            class="flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5"
+            :class="
+              tab.isActiveOverlay
+                ? 'bg-green-800 font-semibold text-green-100'
+                : 'bg-gray-800 text-gray-300 hover:bg-gray-700'
+            "
+            @click="stash.selectTabOverlay(tab.id)"
+          >
+            <i
+              v-if="tab.queueState === 'processing'"
+              class="fas fa-circle-notch fa-spin text-blue-300"
+              style="font-size: 9px"
+            />
+            <i
+              v-else-if="tab.queueState === 'queued'"
+              class="fas fa-clock text-yellow-300"
+              style="font-size: 9px"
+            />
+            <span>{{ tab.label }}</span>
+          </button>
+        </div>
+        <span v-else class="font-semibold text-gray-200">
+          {{ stash.activeTab.value.label }}
+        </span>
         <span class="font-semibold text-gray-100">
           {{ stash.gridSize.value }}×{{ stash.gridSize.value }}
         </span>
@@ -78,7 +121,21 @@
           {{ stash.skippedCount.value }} {{ t("stash_check.skip_short") }}
         </span>
         <span
-          v-if="stash.pausedReason.value"
+          v-if="
+            stash.activeTab.value.queueState === 'queued' &&
+            stash.processingTab.value
+          "
+          class="border-l border-gray-700 pl-2 text-yellow-300"
+        >
+          {{
+            t("stash_check.queued_behind", [stash.processingTab.value.label])
+          }}
+        </span>
+        <span
+          v-else-if="
+            stash.activeTab.value.queueState === 'processing' &&
+            stash.pausedReason.value
+          "
           class="border-l border-gray-700 pl-2 text-yellow-300"
         >
           {{ stash.pausedReason.value }}
@@ -97,14 +154,15 @@
         <button
           type="button"
           class="rounded bg-gray-800 px-1.5 py-0.5 text-gray-200 hover:bg-gray-700"
-          @click="stash.toggleOverlay()"
+          @click="stash.hideOverlay()"
         >
           {{ t("stash_check.hide") }}
         </button>
         <button
           type="button"
           class="rounded bg-gray-800 px-1.5 py-0.5 text-red-400 hover:bg-gray-700"
-          @click="stash.clearSnapshot()"
+          :title="t('stash_check.clear_tab', [stash.activeTab.value.label])"
+          @click="stash.removeTab(stash.activeTab.value.id)"
         >
           {{ t("stash_check.clear") }}
         </button>

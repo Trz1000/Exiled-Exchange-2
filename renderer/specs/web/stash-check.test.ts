@@ -7,11 +7,19 @@ import {
   buildSmartStashPlan,
   relaxSmartStashPlan,
 } from "@/web/stash-check/smart-filter";
+import type { PriceCheckWidget } from "@/web/overlay/widgets";
 import {
+  createStashPriceCheckStore,
   estimatePriceInChaos,
   formatShortChaosPrice,
   hasRateLimitHeadroom,
+  type StashPriceCheckDeps,
 } from "@/web/stash-check/stash-pricelist";
+import type { IpcEvent, IpcEventPayload, StashSnapshotResult } from "@ipc/types";
+import type {
+  PricingResult,
+  SearchResult,
+} from "@/web/price-check/trade/pathofexile-trade";
 import type * as ConfigModule from "@/web/Config";
 import { setupTests } from "@specs/vitest.setup";
 import {
@@ -1010,5 +1018,635 @@ describe("stash grid detector", () => {
     )!;
     expect(reloadedWidget.wmFlags).not.toContain("stash-check::calibrating");
     expect(reloadedWidget.wmWants).toBe("hide");
+  });
+});
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+}
+
+function createDeferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function flushMicrotasks(ticks = 20) {
+  for (let i = 0; i < ticks; i++) {
+    await Promise.resolve();
+  }
+}
+
+function makeRareRingClipboard(
+  baseName:
+    | "Sapphire Ring"
+    | "Amethyst Ring"
+    | "Emerald Ring"
+    | "Gold Ring"
+    | "Iron Ring" = "Sapphire Ring",
+  fireRes = 36,
+): string {
+  const implicitByBase: Record<string, string> = {
+    "Sapphire Ring": "+24% to Cold Resistance",
+    "Amethyst Ring": "+11% to Chaos Resistance",
+    "Emerald Ring": "+120 to Accuracy Rating",
+    "Gold Ring": "12% increased Rarity of Items found",
+    "Iron Ring": "Adds 1 to 4 Physical Damage to Attacks",
+  };
+  return `Item Class: Rings
+Rarity: Rare
+Storm Band
+${baseName}
+--------
+Item Level: 80
+--------
+${implicitByBase[baseName]}
+--------
+{ Prefix Modifier "Flaming" (Tier: 2) — Damage, Elemental, Fire }
+Adds 20 to 40 Fire damage to Attacks
+{ Suffix Modifier "of the Volcano" (Tier: 2) — Elemental, Fire, Resistance }
++${fireRes}% to Fire Resistance
+{ Suffix Modifier "of the Storm" (Tier: 3) — Elemental, Lightning, Resistance }
++28% to Lightning Resistance
+{ Suffix Modifier "of the Magpie" (Tier: 3) — Drop }
++18% increased Rarity of Items found
+`;
+}
+
+const UNIQUE_RING_CLIPBOARD = `Item Class: Rings
+Rarity: Unique
+Polcirkeln
+Sapphire Ring
+--------
+Item Level: 75
+--------
++24% to Cold Resistance
+--------
++30 to Strength
+`;
+
+function makeResult(
+  id: string,
+  chaosPrice: number,
+  accountName = "seller1",
+): PricingResult {
+  return {
+    id,
+    accountName,
+    accountStatus: "online",
+    ign: accountName,
+    hasNote: false,
+    priceAmount: chaosPrice,
+    priceCurrency: "chaos",
+    gone: false,
+    isMine: false,
+    isInstantBuyout: true,
+    relativeDate: "2 hours ago",
+  };
+}
+
+function makeSnapshot(
+  items: Array<{ col: number; row: number; clipboard: string }>,
+  gridSize: 12 | 24 = 12,
+  region = { x: 0.02, y: 0.13, width: 0.33, height: 0.58 },
+): StashSnapshotResult {
+  return { cancelled: false, elapsedMs: 100, gridSize, region, items };
+}
+
+function createTestHarness(overrides?: Partial<StashPriceCheckDeps>) {
+  let clock = 100_000;
+  const searchCalls: Array<{
+    tabLabel: string | null;
+    checkingName: string | null;
+    deferred: Deferred<SearchResult>;
+  }> = [];
+  const fetchCalls: Array<{
+    queryId: string;
+    ids: string[];
+    tabLabel: string | null;
+    checkingName: string | null;
+    deferred: Deferred<PricingResult[]>;
+  }> = [];
+  const snapshotActions: Array<"snapshot" | "cancel"> = [];
+  const eventHandlers = new Map<string, Array<(payload: unknown) => void>>();
+
+  const store = createStashPriceCheckStore({
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms;
+    },
+    hasHeadroom: () => true,
+    getWidget: () => ({
+      wmId: 3,
+      wmType: "stash-price-check",
+      wmTitle: "{icon=fa-boxes}",
+      wmWants: "hide",
+      wmZorder: null,
+      wmFlags: ["menu::skip"],
+      minPriceThresholdChaos: 5,
+      gridMode: "auto",
+      paceSeconds: 5,
+      showBelowThreshold: true,
+      showCompletionToast: true,
+      snapshotKey: null,
+      toggleOverlayKey: null,
+      hoverDelayMs: 45,
+      customRegion: null,
+    }),
+    getPriceCheckConfig: () =>
+      ({
+        wmId: 1,
+        wmType: "price-check",
+        wmTitle: "",
+        wmWants: "hide",
+        wmZorder: "exclusive",
+        wmFlags: ["hide-on-blur", "menu::skip"],
+        defaultAllSelected: false,
+        listingType: "securable",
+        defaultCurrency: null,
+      }) as unknown as PriceCheckWidget,
+    getAccountName: () => "my-account",
+    getLeague: () => "Standard",
+    getRates: () => ({ chaos: 25, exalted: 350 }),
+    findPrice: (q) =>
+      q.name === "Polcirkeln" ? { primaryValue: 0.6 } : null,
+    queuePricesFetch: () => {},
+    sendSnapshotAction: (action) => {
+      snapshotActions.push(action);
+    },
+    onHostEvent: (name, cb) => {
+      const list = eventHandlers.get(name) ?? [];
+      list.push(cb as (payload: unknown) => void);
+      eventHandlers.set(name, list);
+    },
+    requestTradeResultList: () => {
+      const deferred = createDeferred<SearchResult>();
+      searchCalls.push({
+        tabLabel: store.processingTab.value?.label ?? null,
+        checkingName: store.checkingName.value,
+        deferred,
+      });
+      return deferred.promise;
+    },
+    requestResults: (queryId, ids) => {
+      const deferred = createDeferred<PricingResult[]>();
+      fetchCalls.push({
+        queryId,
+        ids,
+        tabLabel: store.processingTab.value?.label ?? null,
+        checkingName: store.checkingName.value,
+        deferred,
+      });
+      return deferred.promise;
+    },
+    ...overrides,
+  });
+
+  function emitHost<Name extends IpcEvent["name"]>(
+    name: Name,
+    payload: IpcEventPayload<Name>,
+  ) {
+    for (const handler of eventHandlers.get(name) ?? []) {
+      handler(payload);
+    }
+  }
+
+  return {
+    store,
+    searchCalls,
+    fetchCalls,
+    snapshotActions,
+    emitHost,
+    getClock: () => clock,
+  };
+}
+
+describe("stash multi-tab queue", () => {
+  beforeEach(async () => {
+    setupTests();
+    await init("en");
+  });
+
+  it("processes tabs in strict FIFO order and announces the next tab on completion", async () => {
+    const h = createTestHarness();
+
+    h.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Sapphire Ring", 36) },
+        { col: 1, row: 0, clipboard: makeRareRingClipboard("Amethyst Ring", 38) },
+      ]),
+    );
+    await flushMicrotasks();
+
+    expect(h.searchCalls).toHaveLength(1);
+    expect(h.searchCalls[0].tabLabel).toBe("Tab 1");
+    expect(h.searchCalls[0].checkingName).toBe("Sapphire Ring");
+
+    // Snapshot Tab 2 while Tab 1 is mid-request
+    h.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Emerald Ring", 40) },
+      ]),
+    );
+    await flushMicrotasks();
+
+    expect(h.store.tabs.value).toHaveLength(2);
+    expect(h.store.tabs.value[0].queueState).toBe("processing");
+    expect(h.store.tabs.value[1].queueState).toBe("queued");
+    expect(h.store.queuedTabCount.value).toBe(1);
+    expect(h.store.completionToast.value).toContain("Tab 2 queued behind Tab 1");
+    // Strictly one trade request in flight
+    expect(h.searchCalls).toHaveLength(1);
+
+    // Finish Tab 1 item 1
+    h.searchCalls[0].deferred.resolve({ id: "s1", total: 2, result: ["a", "b"] });
+    await flushMicrotasks();
+    h.fetchCalls[0].deferred.resolve([
+      makeResult("a", 10, "s1"),
+      makeResult("b", 12, "s2"),
+    ]);
+    await flushMicrotasks();
+
+    // Must move to Tab 1 item 2 (not Tab 2)
+    expect(h.searchCalls).toHaveLength(2);
+    expect(h.searchCalls[1].tabLabel).toBe("Tab 1");
+    expect(h.searchCalls[1].checkingName).toBe("Amethyst Ring");
+
+    // Finish Tab 1 item 2 -> toast announces Tab 1 done & starting Tab 2
+    h.searchCalls[1].deferred.resolve({ id: "s2", total: 2, result: ["c", "d"] });
+    await flushMicrotasks();
+    h.fetchCalls[1].deferred.resolve([
+      makeResult("c", 20, "s3"),
+      makeResult("d", 22, "s4"),
+    ]);
+    await flushMicrotasks();
+
+    expect(h.store.tabs.value[0].queueState).toBe("done");
+    expect(h.store.tabs.value[0].hitCount).toBe(2);
+    expect(h.store.completionToast.value).toContain("Tab 1 done (2 items)");
+    expect(h.store.completionToast.value).toContain("— starting Tab 2");
+
+    // Now Tab 2 starts and finishes
+    expect(h.searchCalls).toHaveLength(3);
+    expect(h.searchCalls[2].tabLabel).toBe("Tab 2");
+    expect(h.searchCalls[2].checkingName).toBe("Emerald Ring");
+    expect(h.store.tabs.value[1].queueState).toBe("processing");
+
+    h.searchCalls[2].deferred.resolve({ id: "s3", total: 2, result: ["e", "f"] });
+    await flushMicrotasks();
+    h.fetchCalls[2].deferred.resolve([
+      makeResult("e", 30, "s5"),
+      makeResult("f", 32, "s6"),
+    ]);
+    await flushMicrotasks();
+
+    expect(h.store.tabs.value[1].queueState).toBe("done");
+    expect(h.store.tabs.value[1].hitCount).toBe(1);
+    expect(h.store.isProcessing.value).toBe(false);
+    expect(h.store.completionToast.value).toContain("Tab 2 done (1 items)");
+    expect(h.store.completionToast.value).not.toContain("starting");
+  });
+
+  it("keeps relaxation retries inside Tab 1 before starting Tab 2", async () => {
+    const h = createTestHarness();
+
+    h.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Sapphire Ring", 36) },
+      ]),
+    );
+    h.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Emerald Ring", 38) },
+      ]),
+    );
+    await flushMicrotasks();
+
+    expect(h.searchCalls).toHaveLength(1);
+    expect(h.searchCalls[0].tabLabel).toBe("Tab 1");
+    expect(h.searchCalls[0].checkingName).toBe("Sapphire Ring");
+
+    // Step 0 returns 0 hits -> relaxes to step 1 within Tab 1
+    h.searchCalls[0].deferred.resolve({ id: "empty", total: 0, result: [] });
+    await flushMicrotasks();
+
+    expect(h.searchCalls).toHaveLength(2);
+    expect(h.searchCalls[1].tabLabel).toBe("Tab 1");
+    expect(h.searchCalls[1].checkingName).toBe("Sapphire Ring");
+
+    // Step 1 finds hits and finishes Tab 1
+    h.searchCalls[1].deferred.resolve({ id: "relaxed", total: 2, result: ["r1", "r2"] });
+    await flushMicrotasks();
+    h.fetchCalls[0].deferred.resolve([
+      makeResult("r1", 15, "s1"),
+      makeResult("r2", 18, "s2"),
+    ]);
+    await flushMicrotasks();
+
+    expect(h.store.tabs.value[0].queueState).toBe("done");
+    expect(h.store.tabs.value[0].hitCount).toBe(1);
+    expect(h.searchCalls).toHaveLength(3);
+    expect(h.searchCalls[2].tabLabel).toBe("Tab 2");
+    expect(h.searchCalls[2].checkingName).toBe("Emerald Ring");
+  });
+
+  it("keeps rate-limit retries inside Tab 1 before starting Tab 2", async () => {
+    const h = createTestHarness();
+
+    h.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Sapphire Ring", 36) },
+      ]),
+    );
+    h.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Gold Ring", 38) },
+      ]),
+    );
+    await flushMicrotasks();
+
+    expect(h.searchCalls).toHaveLength(1);
+    expect(h.searchCalls[0].checkingName).toBe("Sapphire Ring");
+
+    // Simulate HTTP 429 retry-after error
+    h.searchCalls[0].deferred.reject(new Error("Retry after 5 seconds"));
+    await flushMicrotasks();
+
+    // Retry must happen for Tab 1 (Sapphire Ring), not Tab 2
+    expect(h.searchCalls).toHaveLength(2);
+    expect(h.searchCalls[1].tabLabel).toBe("Tab 1");
+    expect(h.searchCalls[1].checkingName).toBe("Sapphire Ring");
+
+    h.searchCalls[1].deferred.resolve({ id: "ok", total: 2, result: ["x1", "x2"] });
+    await flushMicrotasks();
+    h.fetchCalls[0].deferred.resolve([
+      makeResult("x1", 9, "s1"),
+      makeResult("x2", 11, "s2"),
+    ]);
+    await flushMicrotasks();
+
+    expect(h.store.tabs.value[0].queueState).toBe("done");
+    expect(h.searchCalls).toHaveLength(3);
+    expect(h.searchCalls[2].tabLabel).toBe("Tab 2");
+    expect(h.searchCalls[2].checkingName).toBe("Gold Ring");
+  });
+
+  it("marks instant-priced Tab 2 as done immediately while Tab 1 keeps processing", async () => {
+    const h = createTestHarness();
+
+    const tab1 = h.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Sapphire Ring", 36) },
+      ]),
+    );
+    await flushMicrotasks();
+
+    h.store.ingestSnapshot(
+      makeSnapshot([{ col: 2, row: 3, clipboard: UNIQUE_RING_CLIPBOARD }]),
+    );
+    await flushMicrotasks();
+
+    expect(h.store.tabs.value[0].queueState).toBe("processing");
+    expect(h.store.tabs.value[1].queueState).toBe("done");
+    expect(h.store.tabs.value[1].hitCount).toBe(1);
+    expect(h.store.completionToast.value).toContain("Tab 2 complete (1 items)");
+    expect(h.searchCalls).toHaveLength(1);
+    expect(h.searchCalls[0].tabLabel).toBe("Tab 1");
+
+    // Removing the only pending tab immediately clears isProcessing even while Tab 2 remains
+    h.store.removeTab(tab1.id);
+    expect(h.store.tabs.value).toHaveLength(1);
+    expect(h.store.isProcessing.value).toBe(false);
+  });
+
+  it("toggles, switches, restores hotkey overlay, and hides overlay during startSnapshot without deleting tabs", async () => {
+    const h = createTestHarness();
+    const region1 = { x: 0.01, y: 0.12, width: 0.3, height: 0.5 };
+    const region2 = { x: 0.03, y: 0.15, width: 0.35, height: 0.6 };
+
+    const tab1 = h.store.ingestSnapshot(
+      makeSnapshot(
+        [{ col: 0, row: 0, clipboard: UNIQUE_RING_CLIPBOARD }],
+        12,
+        region1,
+      ),
+    );
+    const tab2 = h.store.ingestSnapshot(
+      makeSnapshot(
+        [
+          { col: 1, row: 1, clipboard: UNIQUE_RING_CLIPBOARD },
+          { col: 2, row: 2, clipboard: UNIQUE_RING_CLIPBOARD },
+        ],
+        24,
+        region2,
+      ),
+    );
+
+    expect(h.store.overlayApplied.value).toBe(false);
+
+    // Show Tab 1
+    h.store.toggleTabOverlay(tab1.id);
+    expect(h.store.activeTabId.value).toBe(tab1.id);
+    expect(h.store.overlayApplied.value).toBe(true);
+    expect(h.store.gridSize.value).toBe(12);
+    expect(h.store.region.value).toEqual(region1);
+    expect(h.store.items.value).toHaveLength(1);
+    expect(h.store.items.value[0].id).toMatch(new RegExp(`^${tab1.id}:`));
+
+    // Switch directly to Tab 2
+    h.store.toggleTabOverlay(tab2.id);
+    expect(h.store.activeTabId.value).toBe(tab2.id);
+    expect(h.store.gridSize.value).toBe(24);
+    expect(h.store.region.value).toEqual(region2);
+    expect(h.store.items.value).toHaveLength(2);
+    expect(h.store.items.value[0].id).toMatch(new RegExp(`^${tab2.id}:`));
+
+    // Toggle off and restore via hotkey toggleOverlay()
+    h.store.toggleTabOverlay(tab2.id);
+    expect(h.store.overlayApplied.value).toBe(false);
+    h.store.toggleOverlay();
+    expect(h.store.activeTabId.value).toBe(tab2.id);
+
+    // startSnapshot hides active overlay without deleting saved tabs
+    h.store.startSnapshot();
+    expect(h.store.overlayApplied.value).toBe(false);
+    expect(h.store.tabs.value).toHaveLength(2);
+    expect(h.snapshotActions).toEqual(["snapshot"]);
+  });
+
+  it("does not wipe existing tabs on empty or cancelled snapshot results", () => {
+    const h = createTestHarness();
+    h.store.attachListeners();
+
+    const tab1 = h.store.ingestSnapshot(
+      makeSnapshot([{ col: 0, row: 0, clipboard: UNIQUE_RING_CLIPBOARD }]),
+    );
+    h.store.toggleTabOverlay(tab1.id);
+
+    h.emitHost(
+      "MAIN->OVERLAY::stash-snapshot-result",
+      makeSnapshot([]),
+    );
+    expect(h.store.tabs.value).toHaveLength(1);
+    expect(h.store.activeTabId.value).toBe(tab1.id);
+    expect(h.store.completionToast.value).toBe("No items found in stash tab");
+
+    h.store.completionToast.value = "Previous toast";
+    h.emitHost("MAIN->OVERLAY::stash-snapshot-result", {
+      ...makeSnapshot([]),
+      cancelled: true,
+    });
+    expect(h.store.tabs.value).toHaveLength(1);
+    expect(h.store.completionToast.value).toBe("Previous toast");
+  });
+
+  it("handles removing queued Tab 2, removing active Tab 1 mid-request, and clearAllTabs+resnapshot mid-flight", async () => {
+    // (a) Remove queued Tab 2 while Tab 1 runs
+    const h1 = createTestHarness();
+    h1.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Sapphire Ring", 36) },
+      ]),
+    );
+    const tab2 = h1.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Emerald Ring", 38) },
+      ]),
+    );
+    await flushMicrotasks();
+
+    h1.store.removeTab(tab2.id);
+    expect(h1.store.tabs.value).toHaveLength(1);
+
+    h1.searchCalls[0].deferred.resolve({ id: "k1", total: 2, result: ["k1a", "k1b"] });
+    await flushMicrotasks();
+    h1.fetchCalls[0].deferred.resolve([
+      makeResult("k1a", 12, "s1"),
+      makeResult("k1b", 14, "s2"),
+    ]);
+    await flushMicrotasks();
+
+    expect(h1.searchCalls).toHaveLength(1);
+    expect(h1.store.tabs.value[0].queueState).toBe("done");
+    expect(h1.store.isProcessing.value).toBe(false);
+
+    // (b) Remove actively-processing Tab 1 mid-request while Tab 2 is queued
+    const h2 = createTestHarness();
+    const activeTab1 = h2.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Sapphire Ring", 36) },
+      ]),
+    );
+    h2.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Amethyst Ring", 40) },
+      ]),
+    );
+    await flushMicrotasks();
+
+    expect(h2.searchCalls[0].checkingName).toBe("Sapphire Ring");
+    h2.store.removeTab(activeTab1.id);
+    expect(h2.store.tabs.value).toHaveLength(1);
+    expect(h2.store.tabs.value[0].label).toBe("Tab 2");
+
+    // Old request resolves after Tab 1 removed -> discarded, loop moves to Tab 2
+    h2.searchCalls[0].deferred.resolve({ id: "g1", total: 2, result: ["g1a", "g1b"] });
+    await flushMicrotasks();
+
+    expect(h2.fetchCalls).toHaveLength(0);
+    expect(h2.searchCalls).toHaveLength(2);
+    expect(h2.searchCalls[1].tabLabel).toBe("Tab 2");
+    expect(h2.searchCalls[1].checkingName).toBe("Amethyst Ring");
+
+    h2.searchCalls[1].deferred.resolve({ id: "sv1", total: 2, result: ["sv1a", "sv1b"] });
+    await flushMicrotasks();
+    h2.fetchCalls[0].deferred.resolve([
+      makeResult("sv1a", 25, "s1"),
+      makeResult("sv1b", 28, "s2"),
+    ]);
+    await flushMicrotasks();
+
+    expect(h2.store.tabs.value[0].queueState).toBe("done");
+    expect(h2.store.tabs.value[0].hitCount).toBe(1);
+    expect(h2.store.isProcessing.value).toBe(false);
+
+    // (c) clearAllTabs() mid-request followed immediately by new Tab 1 BEFORE old request settles
+    const h3 = createTestHarness();
+    h3.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Sapphire Ring", 36) },
+      ]),
+    );
+    await flushMicrotasks();
+    expect(h3.searchCalls).toHaveLength(1);
+
+    h3.store.clearAllTabs();
+    expect(h3.store.tabs.value).toHaveLength(0);
+    expect(h3.store.isProcessing.value).toBe(false);
+
+    // Re-snapshot before old request settles
+    h3.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: makeRareRingClipboard("Gold Ring", 42) },
+      ]),
+    );
+    await flushMicrotasks();
+
+    expect(h3.store.isProcessing.value).toBe(true);
+    expect(h3.store.tabs.value).toHaveLength(1);
+    expect(h3.searchCalls).toHaveLength(1); // still waiting on old request
+
+    // Old request settles -> discarded, loop immediately restarts for Gold Ring
+    h3.searchCalls[0].deferred.resolve({ id: "old", total: 2, result: ["o1", "o2"] });
+    await flushMicrotasks();
+
+    expect(h3.fetchCalls).toHaveLength(0);
+    expect(h3.searchCalls).toHaveLength(2);
+    expect(h3.searchCalls[1].checkingName).toBe("Gold Ring");
+
+    h3.searchCalls[1].deferred.resolve({ id: "new", total: 2, result: ["n1", "n2"] });
+    await flushMicrotasks();
+    h3.fetchCalls[0].deferred.resolve([
+      makeResult("n1", 30, "s1"),
+      makeResult("n2", 34, "s2"),
+    ]);
+    await flushMicrotasks();
+
+    expect(h3.store.tabs.value[0].queueState).toBe("done");
+    expect(h3.store.tabs.value[0].hitCount).toBe(1);
+    expect(h3.store.isProcessing.value).toBe(false);
+  });
+
+  it("numbers tabs based on max existing tabNumber + 1 and resets after clearAllTabs", () => {
+    const h = createTestHarness();
+    const item = [{ col: 0, row: 0, clipboard: UNIQUE_RING_CLIPBOARD }];
+
+    expect(h.store.nextTabNumber.value).toBe(1);
+    const t1 = h.store.ingestSnapshot(makeSnapshot(item));
+    const t2 = h.store.ingestSnapshot(makeSnapshot(item));
+    expect(t1.label).toBe("Tab 1");
+    expect(t2.label).toBe("Tab 2");
+
+    // Delete Tab 2 -> next is Tab 2
+    h.store.removeTab(t2.id);
+    expect(h.store.nextTabNumber.value).toBe(2);
+    const t2Again = h.store.ingestSnapshot(makeSnapshot(item));
+    expect(t2Again.label).toBe("Tab 2");
+
+    // Delete Tab 1 -> remaining is [Tab 2] -> next is Tab 3
+    h.store.removeTab(t1.id);
+    expect(h.store.nextTabNumber.value).toBe(3);
+    const t3 = h.store.ingestSnapshot(makeSnapshot(item));
+    expect(t3.label).toBe("Tab 3");
+
+    // Clear all -> next is Tab 1
+    h.store.clearAllTabs();
+    expect(h.store.nextTabNumber.value).toBe(1);
   });
 });

@@ -59,6 +59,8 @@
           <button
             type="button"
             class="whitespace-nowrap rounded border border-gray-700 bg-gray-800 px-2 py-1 text-gray-200 hover:bg-gray-700"
+            :class="{ 'flex-1': stash.tabs.value.length > 0 }"
+            :title="t('stash_check.snapshot_btn_title')"
             :disabled="stash.isSnapshotting.value"
             @click="stash.startSnapshot()"
           >
@@ -69,49 +71,77 @@
             }}
           </button>
           <button
-            v-if="stash.hasSnapshot.value"
+            v-if="stash.tabs.value.length > 1"
             type="button"
-            class="whitespace-nowrap rounded border px-2 py-1 tabular-nums"
-            :class="
-              stash.overlayApplied.value
-                ? 'border-green-500 bg-green-900/60 text-green-200 hover:bg-green-900'
-                : 'border-gray-600 bg-gray-800 text-gray-100 hover:bg-gray-700'
-            "
-            @click="stash.toggleOverlay()"
+            class="whitespace-nowrap rounded border border-gray-700 bg-gray-800 px-2 py-1 text-red-400 hover:bg-gray-700"
+            @click="stash.clearAllTabs()"
           >
-            <i
-              v-if="stash.isProcessing.value"
-              class="fas fa-circle-notch fa-spin mr-1 text-blue-300"
-            />
-            {{
-              stash.overlayApplied.value
-                ? t("stash_check.hide_overlay_btn")
-                : t("stash_check.apply_overlay_btn")
-            }}
-            <span class="ml-1 text-gray-300">
-              {{ stash.doneCount.value }}/{{ stash.totalCount.value }} ·
-              {{ stash.hitCount.value }}
-            </span>
+            {{ t("stash_check.clear_all") }}
           </button>
-          <button
-            v-if="stash.hasSnapshot.value"
-            type="button"
-            class="rounded border border-gray-700 bg-gray-800 px-1.5 py-1 text-red-400 hover:bg-gray-700"
-            :title="t('stash_check.clear')"
-            @click="stash.clearSnapshot()"
+        </div>
+        <div
+          v-if="stash.tabs.value.length > 0"
+          class="flex flex-col gap-1 text-xs"
+        >
+          <div
+            v-for="tab in stash.tabs.value"
+            :key="tab.id"
+            class="flex items-center gap-1"
           >
-            <i class="fas fa-times" />
-          </button>
+            <button
+              type="button"
+              class="flex flex-1 items-center justify-between gap-2 whitespace-nowrap rounded border px-2 py-1 tabular-nums"
+              :class="
+                tab.isActiveOverlay
+                  ? 'border-green-500 bg-green-900/60 text-green-200 hover:bg-green-900'
+                  : 'border-gray-600 bg-gray-800 text-gray-100 hover:bg-gray-700'
+              "
+              :title="tabButtonTitle(tab)"
+              @click="stash.toggleTabOverlay(tab.id)"
+            >
+              <span class="flex items-center gap-1.5">
+                <i
+                  v-if="tab.queueState === 'processing'"
+                  class="fas fa-circle-notch fa-spin text-blue-300"
+                />
+                <i
+                  v-else-if="tab.queueState === 'queued'"
+                  class="fas fa-clock text-yellow-300"
+                />
+                <i v-else class="fas fa-check text-green-400" />
+                <span>{{ tab.label }}</span>
+                <span v-if="tab.isActiveOverlay" class="text-green-200">
+                  {{ t("stash_check.hide") }}
+                </span>
+                <span
+                  v-else-if="tab.queueState === 'queued'"
+                  class="rounded bg-yellow-900/60 px-1 text-yellow-200"
+                >
+                  {{ t("stash_check.queued_badge") }}
+                </span>
+                <span v-else class="text-gray-400">
+                  {{ t("stash_check.show_overlay_short") }}
+                </span>
+              </span>
+              <span class="text-gray-300">
+                {{ tab.doneCount }}/{{ tab.totalCount }} · {{ tab.hitCount }}
+              </span>
+            </button>
+            <button
+              type="button"
+              class="rounded border border-gray-700 bg-gray-800 px-1.5 py-1 text-red-400 hover:bg-gray-700"
+              :title="t('stash_check.clear_tab', [tab.label])"
+              @click="stash.removeTab(tab.id)"
+            >
+              <i class="fas fa-times" />
+            </button>
+          </div>
         </div>
         <div
           v-if="stash.isProcessing.value"
           class="truncate px-0.5 text-xs text-blue-200"
         >
-          {{
-            stash.checkingName.value
-              ? `Checking ${stash.checkingName.value}…`
-              : stash.pausedReason.value || "Working…"
-          }}
+          {{ processingStatusLine }}
         </div>
         <textarea
           class="block resize-none rounded bg-gray-700 px-2 py-1.5"
@@ -139,7 +169,10 @@ import { registry } from "./widget-registry";
 import { Host } from "@/web/background/IPC";
 import Widget from "./Widget.vue";
 import { useI18nNs } from "@/web/i18n";
-import { useStashPriceCheck } from "@/web/stash-check/stash-pricelist";
+import {
+  useStashPriceCheck,
+  type StashTabSummary,
+} from "@/web/stash-check/stash-pricelist";
 
 export default defineComponent({
   widget: {
@@ -198,9 +231,36 @@ export default defineComponent({
 
     const { t } = useI18nNs("widget_menu");
 
+    const processingStatusLine = computed(() => {
+      const base = stash.checkingName.value
+        ? `Checking ${stash.checkingName.value}…`
+        : stash.pausedReason.value || "Working…";
+      if (stash.tabs.value.length > 1 && stash.processingTab.value) {
+        const queuedSuffix =
+          stash.queuedTabCount.value > 0
+            ? ` (+${stash.queuedTabCount.value} queued)`
+            : "";
+        return `${stash.processingTab.value.label}: ${base}${queuedSuffix}`;
+      }
+      return base;
+    });
+
+    function tabButtonTitle(tab: StashTabSummary): string {
+      const stateText =
+        tab.queueState === "processing"
+          ? "processing"
+          : tab.queueState === "queued"
+            ? "queued"
+            : "done";
+      const actionText = tab.isActiveOverlay ? "hide" : "show";
+      return `${tab.label}: ${tab.hitCount} hits, ${tab.baseCount} bases (${stateText}) — click to ${actionText} overlay`;
+    }
+
     return {
       t,
       stash,
+      processingStatusLine,
+      tabButtonTitle,
       widgets,
       instantiableWidgets: computed(() => {
         return registry.widgets

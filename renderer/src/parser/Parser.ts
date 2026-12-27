@@ -55,6 +55,8 @@ import {
   stripRuneforgedPrefix,
 } from "./runeforged";
 
+export const RAVEN_TOUCHED_STAT_REF = "Raven-Touched";
+
 type SectionParseResult =
   "SECTION_PARSED" | "SECTION_SKIPPED" | "PARSER_SKIPPED";
 
@@ -187,6 +189,7 @@ const parsers: Array<ParserFn | { virtual: VirtualParserFn }> = [
   { virtual: transformToLegacyModifiers },
   { virtual: parseFractured },
   { virtual: parseMutated },
+  { virtual: parseRavenTouched },
   { virtual: parseBlightedMap },
   { virtual: applyAugmentSockets },
   { virtual: applyElementalAdded },
@@ -498,6 +501,20 @@ function parseMutated(item: ParserState) {
     item.isMutated = true;
   }
   clearNonSpecialUniqueArmourProps(item);
+}
+
+function parseRavenTouched(item: ParserState) {
+  performance.mark("parseRavenTouched");
+  if (
+    item.statsByType.some(
+      (calc) =>
+        (calc.type === ModifierType.Explicit ||
+          calc.type === ModifierType.Augment) &&
+        calc.stat.ref === RAVEN_TOUCHED_STAT_REF,
+    )
+  ) {
+    item.isRavenTouched = true;
+  }
 }
 
 function pickCorrectVariant(item: ParserState) {

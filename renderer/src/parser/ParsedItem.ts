@@ -105,6 +105,7 @@ export interface ParsedItem {
   isFoil?: boolean;
   runeforged?: RuneforgedTier;
   isMutated?: boolean;
+  isRavenTouched?: boolean;
   statsByType: StatCalculated[];
   newMods: ParsedModifier[];
   unknownModifiers: Array<{

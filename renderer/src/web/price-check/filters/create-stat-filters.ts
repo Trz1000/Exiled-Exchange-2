@@ -30,7 +30,7 @@ import {
 } from "./pseudo/anointments";
 import { StatBetter, CLIENT_STRINGS, CATALYST_TYPES } from "@/assets/data";
 import { explicitModifierCount, maxUsefulItemLevel } from "./common";
-import { getMaxSockets } from "@/parser/Parser";
+import { getMaxSockets, RAVEN_TOUCHED_STAT_REF } from "@/parser/Parser";
 import { findAndResolveByRef, statToNotFilter } from "./pseudo/utils";
 import { mapProps } from "./pseudo/maps";
 
@@ -112,7 +112,12 @@ export function createExactStatFilters(
     item,
     searchInRange,
     filters: [],
-    statsByType: statsByType.filter((calc) => keepByType.includes(calc.type)),
+    statsByType: statsByType.filter(
+      (calc) =>
+        keepByType.includes(calc.type) ||
+        (calc.type === ModifierType.Augment &&
+          calc.stat.ref === RAVEN_TOUCHED_STAT_REF),
+    ),
   };
 
   mapProps(ctx);
@@ -479,6 +484,12 @@ export function calculatedStatToFilter(
         filter.tag = FilterTag.Variant;
       }
     } else if (
+      item.rarity === ItemRarity.Unique &&
+      filter.statRef === RAVEN_TOUCHED_STAT_REF &&
+      filter.tag !== FilterTag.Mutated
+    ) {
+      filter.tag = FilterTag.Variant;
+    } else if (
       sources.some((s) =>
         CLIENT_STRINGS.DELVE_MODS.includes(s.modifier.info.name!),
       )
@@ -808,6 +819,15 @@ export function finalFilterTweaks(ctx: FiltersCreationContext) {
         filter.hidden = "filters.hide_for_map";
       }
     }
+    if (
+      !filter.hidden &&
+      filter.statRef === RAVEN_TOUCHED_STAT_REF &&
+      (filter.tag === FilterTag.Variant ||
+        filter.tag === FilterTag.Mutated ||
+        (filter.tag === FilterTag.Augment && !item.isVeiled))
+    ) {
+      filter.disabled = false;
+    }
     if (ctx.item.category === ItemCategory.Tablet) {
       // never hide uses remaining on tablets, even unique ones
       if (filter.statRef === "# uses remaining") {
@@ -995,7 +1015,8 @@ function hideAllAugments(filters: StatFilter[]) {
       // don't hide some specific ones
       if (
         filter.statRef ===
-        "Destroys all Augment Sockets on the item to create a Jewel Socket"
+          "Destroys all Augment Sockets on the item to create a Jewel Socket" ||
+        filter.statRef === RAVEN_TOUCHED_STAT_REF
       ) {
         continue;
       }

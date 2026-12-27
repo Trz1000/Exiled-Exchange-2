@@ -21,6 +21,12 @@
       >
         {{ t("item.mutated") }}
       </span>
+      <span
+        v-if="item.isRavenTouched"
+        class="ml-1.5 shrink-0 rounded bg-purple-900 px-1.5 text-xs text-purple-100"
+      >
+        {{ t("item.raven_touched") }}
+      </span>
     </button>
     <button v-if="filters.corrupted" class="px-2" @click="toggleCorrupted">
       <span v-if="!filters.corrupted.value" class="text-gray-600">{{

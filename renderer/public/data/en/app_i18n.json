@@ -129,7 +129,8 @@
     "duplicates": "Duplicates: {0}",
     "runeforged": "Runeforged",
     "runemastered": "Runemastered",
-    "mutated": "Mutated"
+    "mutated": "Mutated",
+    "raven_touched": "Raven-Touched"
   },
   "item_category": {
     "prop": "Category: {0}",

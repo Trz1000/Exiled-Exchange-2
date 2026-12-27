@@ -35,6 +35,7 @@ export function hasCraftingValue(item: ParsedItem) {
     // Base useful crafting item (synth and influence not in poe2 yet though)
     (item.isSynthesised ||
       item.isFractured ||
+      item.isRavenTouched ||
       item.influences.length ||
       // Clusters (deprecated)
       item.category === ItemCategory.ClusterJewel ||

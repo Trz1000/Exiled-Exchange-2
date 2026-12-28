@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { init } from "@/assets/data";
 import { ItemCategory, ItemRarity, parseClipboard } from "@/parser";
 import { createVirtualItem } from "@/parser/ParsedItem";
+import { FilterTag } from "@/web/price-check/filters/interfaces";
 import { createTradeRequest } from "@/web/price-check/trade/pathofexile-trade";
 import {
   buildSmartStashPlan,
@@ -590,6 +591,78 @@ Corrupted
     const coinRelax2 = relaxSmartStashPlan(coin, coinPlan, 2);
     expect(coinRelax2).not.toBeNull();
     expect(coinRelax2!.stats.filter((f) => !f.disabled)).toHaveLength(1);
+  });
+
+  it("prioritizes Runemastered variant implicits over defences and skips Intelligence Requirement downside", () => {
+    const twistedEmpyrean = parseItem(`Item Class: Two Hand Maces
+Rarity: Unique
+Twisted Empyrean
+Runemastered Aberrant Sledge
+--------
+Quality: +20% (augmented)
+Physical Damage: 150-320 (augmented)
+Cold Damage: 170-360
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.20
+--------
+Requires: Level 70, 163 Str
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Skills which create Fissures have a 50% chance to create an additional Fissure
+--------
+{ Unique Modifier }
+90(80-100)% increased Physical Damage
+`);
+    const tePlan = buildSmartStashPlan(twistedEmpyrean, BASE_OPTS);
+    expect(tePlan.kind).toBe("trade-search");
+    const fissureFilter = tePlan.stats!.find(
+      (f) =>
+        f.statRef ===
+        "Skills which create Fissures have a #% chance to create an additional Fissure",
+    );
+    expect(fissureFilter?.tag).toBe(FilterTag.Variant);
+    expect(fissureFilter?.disabled).toBe(false);
+    expect(fissureFilter?.roll?.min).toBe(50);
+
+    const keeper = parseItem(`Item Class: Helmets
+Rarity: Unique
+Keeper of the Arc
+Runemastered Spiritbone Crown
+--------
+Armour: 116
+Energy Shield: 32
+Runic Ward: 113
+--------
+Requires: Level 70, 250 Int
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+40(25-50)% increased Runic Ward Regeneration Rate
++250 Intelligence Requirement
+100% reduced Duration of Curses on you
+--------
+{ Unique Modifier }
++100 to maximum Mana
+`);
+    const keeperPlan = buildSmartStashPlan(keeper, BASE_OPTS);
+    expect(keeperPlan.kind).toBe("trade-search");
+    const active = keeperPlan.stats!.filter((f) => !f.disabled);
+    expect(
+      active.some(
+        (f) => f.statRef === "#% increased Duration of Curses on you",
+      ),
+    ).toBe(true);
+    expect(
+      active.some(
+        (f) => f.statRef === "#% increased Runic Ward Regeneration Rate",
+      ),
+    ).toBe(true);
+    expect(
+      active.some((f) => f.statRef === "# Intelligence Requirement"),
+    ).toBe(false);
   });
 });
 

@@ -51,6 +51,7 @@ import {
   clearNonSpecialUniqueArmourProps,
   detectIsMutated,
   detectRuneforgedTier,
+  resolveRuneforgedBaseInfo,
   resolveRuneforgedUniqueInfo,
   stripRuneforgedPrefix,
 } from "./runeforged";
@@ -347,6 +348,17 @@ function findInDatabase(item: ParserState) {
     } else {
       info = ITEM_BY_TRANSLATED("ITEM", item.baseType ?? item.name);
     }
+  }
+  if (
+    !info?.length &&
+    item.category !== ItemCategory.DivinationCard &&
+    item.category !== ItemCategory.CapturedBeast &&
+    !(item.category && GEM.has(item.category)) &&
+    item.category !== ItemCategory.MetamorphSample &&
+    item.category !== ItemCategory.Voidstone &&
+    !(item.rarity === ItemRarity.Unique && !item.isUnidentified)
+  ) {
+    info = resolveRuneforgedBaseInfo(item.baseType ?? item.name);
   }
   if (!info?.length) {
     // First attempt to find item in trade items data

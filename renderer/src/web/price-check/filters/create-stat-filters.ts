@@ -31,6 +31,10 @@ import {
 import { StatBetter, CLIENT_STRINGS, CATALYST_TYPES } from "@/assets/data";
 import { explicitModifierCount, maxUsefulItemLevel } from "./common";
 import { getMaxSockets, RAVEN_TOUCHED_STAT_REF } from "@/parser/Parser";
+import {
+  isRuneforgedVariantImplicit,
+  shouldPreserveRuneforgedImplicit,
+} from "./runeforged-rules";
 import { findAndResolveByRef, statToNotFilter } from "./pseudo/utils";
 import { mapProps } from "./pseudo/maps";
 
@@ -461,14 +465,8 @@ export function calculatedStatToFilter(
       filter.tag = FilterTag.Eldritch;
     } else if (item.isSynthesised) {
       filter.tag = FilterTag.Synthesised;
-    } else if (
-      item.info.unique?.base.startsWith("Runemastered") &&
-      item.info.unique?.fixedStats
-    ) {
-      const fixedStats = item.info.unique.fixedStats;
-      if (!fixedStats.includes(filter.statRef)) {
-        filter.tag = FilterTag.Variant;
-      }
+    } else if (isRuneforgedVariantImplicit(item, filter.statRef)) {
+      filter.tag = FilterTag.Variant;
     }
   } else if (type === ModifierType.Explicit) {
     if (
@@ -647,6 +645,12 @@ function hideNotVariableStat(filter: StatFilter, item: ParsedItem) {
     return;
 
   if (filter.statRef === "# uses remaining") return;
+  if (
+    filter.tag === FilterTag.Implicit &&
+    shouldPreserveRuneforgedImplicit(item, filter.statRef)
+  ) {
+    return;
+  }
 
   if (!filter.roll) {
     filter.hidden = "filters.hide_const_roll";
@@ -926,7 +930,8 @@ export function finalFilterTweaks(ctx: FiltersCreationContext) {
         if (
           !filter.hidden &&
           filter.tag !== FilterTag.Property &&
-          !isAnointmentEnchant(filter)
+          !isAnointmentEnchant(filter) &&
+          !(filter.tag === FilterTag.Implicit && !filter.roll?.bounds)
         ) {
           filter.disabled = false;
         }

@@ -58,6 +58,37 @@ export function detectRuneforgedTier(item: {
   return undefined;
 }
 
+export function resolveRuneforgedBaseInfo(
+  baseName: string | undefined,
+): BaseType[] | undefined {
+  if (!baseName) {
+    return undefined;
+  }
+
+  const match = baseName.match(RUNEFORGED_PREFIX_RE);
+  if (!match) {
+    return undefined;
+  }
+
+  const prefix = match[1] as RuneforgedTier;
+  const stripped = baseName.slice(match[0].length);
+  const baseInfo =
+    ITEM_BY_REF("ITEM", stripped) ?? ITEM_BY_TRANSLATED("ITEM", stripped);
+  if (!baseInfo?.length) {
+    return undefined;
+  }
+
+  return baseInfo.map((entry) => ({
+    ...entry,
+    name: baseName,
+    refName: `${prefix} ${entry.refName}`,
+    armour: undefined,
+    tags: entry.tags.includes("runeforged")
+      ? entry.tags
+      : [...entry.tags, "runeforged"],
+  }));
+}
+
 export function resolveRuneforgedUniqueInfo(
   info: BaseType[],
   baseType: string | undefined,

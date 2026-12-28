@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { init } from "@/assets/data";
-import { ItemRarity, parseClipboard } from "@/parser";
+import { ItemCategory, ItemRarity, parseClipboard } from "@/parser";
 import { createFilters } from "@/web/price-check/filters/create-item-filters";
 import { initUiModFilters } from "@/web/price-check/filters/create-stat-filters";
 import { FilterTag, INTERNAL_TRADE_IDS } from "@/web/price-check/filters/interfaces";
@@ -511,5 +511,401 @@ describe("Runeforged/Runemastered and Unique property filters", () => {
     // 300 * 1.65 = 495 unscaled; * 1.2 = 594 at Q20
     expect(corruptedPdps?.roll?.value).toBe(495);
     expect(uncorruptedPdps?.roll?.value).toBe(594);
+  });
+
+  it("shows Twisted Empyrean constant Fissure and Freeze Buildup implicits as Variant filters", () => {
+    const fissureText = `Item Class: Two Hand Maces
+Rarity: Unique
+Twisted Empyrean
+Runemastered Aberrant Sledge
+--------
+Quality: +20% (augmented)
+Physical Damage: 150-320 (augmented)
+Cold Damage: 170-360
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.20
+--------
+Requires: Level 70, 163 Str
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Skills which create Fissures have a 50% chance to create an additional Fissure
+--------
+{ Unique Modifier }
+90(80-100)% increased Physical Damage`;
+
+    const fissureItem = parseClipboard(fissureText)._unsafeUnwrap();
+    const opts = createTestCreateOptions();
+    const fissureItemFilters = createFilters(fissureItem, opts);
+    const fissureFilters = initUiModFilters(fissureItem, opts);
+    const fissure = fissureFilters.find(
+      (f) =>
+        f.statRef ===
+        "Skills which create Fissures have a #% chance to create an additional Fissure",
+    );
+    expect(fissure).toBeDefined();
+    expect(fissure!.hidden).toBeUndefined();
+    expect(fissure!.tag).toBe(FilterTag.Variant);
+    expect(fissure!.roll?.min).toBe(50);
+
+    fissure!.disabled = false;
+    const req = createTradeRequest(
+      fissureItemFilters,
+      fissureFilters,
+      fissureItem,
+    );
+    expect(req.query.stats[0].filters).toContainEqual({
+      id: "implicit.stat_2544540062",
+      value: { min: 50 },
+      disabled: false,
+    });
+
+    const freezeText = fissureText.replace(
+      "Skills which create Fissures have a 50% chance to create an additional Fissure",
+      "250(200-300)% increased Freeze Buildup",
+    );
+    const freezeItem = parseClipboard(freezeText)._unsafeUnwrap();
+    const freezeFilters = initUiModFilters(freezeItem, opts);
+    const freeze = freezeFilters.find(
+      (f) => f.statRef === "#% increased Freeze Buildup",
+    );
+    expect(freeze).toBeDefined();
+    expect(freeze!.hidden).toBeUndefined();
+    expect(freeze!.tag).toBe(FilterTag.Variant);
+  });
+
+  it("tags multi-outcome Runemastered/Runeforged variant implicits and keeps shared implicits as Implicit", () => {
+    const opts = createTestCreateOptions();
+
+    // Olrovasara (shares Runemastered Torment Club base): 100% Lightning->Cold conversion
+    const olrovasara = parseClipboard(`Item Class: One Hand Maces
+Rarity: Unique
+Olrovasara
+Runemastered Torment Club
+--------
+Cold Damage: 44-209
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.45
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+100% of Lightning Damage Converted to Cold Damage
+--------
+{ Unique Modifier }
++100 to maximum Mana`)._unsafeUnwrap();
+    const olroFilters = initUiModFilters(olrovasara, opts);
+    const conv = olroFilters.find(
+      (f) => f.statRef === "#% of Lightning Damage Converted to Cold Damage",
+    );
+    expect(conv?.hidden).toBeUndefined();
+    expect(conv?.tag).toBe(FilterTag.Variant);
+    expect(conv?.roll?.min).toBe(100);
+
+    // Agnar: Bleeding lines are Variant & visible, while shared Leeches #% stays Implicit
+    const agnar = parseClipboard(`Item Class: Two Hand Swords
+Rarity: Unique
+Agnar
+Runemastered Vampiric Longsword
+--------
+Physical Damage: 45-75
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.25
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Leeches 10(8-12)% of Physical Damage as Life
+Cold Damage also Contributes to Bleeding Magnitude
+Fangs of Agnar inflicts Bleeding
+--------
+{ Unique Modifier }
++50 to Strength`)._unsafeUnwrap();
+    const agnarFilters = initUiModFilters(agnar, opts);
+    const leech = agnarFilters.find(
+      (f) => f.statRef === "Leeches #% of Physical Damage as Life",
+    );
+    const coldBleed = agnarFilters.find(
+      (f) => f.statRef === "Cold Damage also Contributes to Bleeding Magnitude",
+    );
+    const fangsBleed = agnarFilters.find(
+      (f) => f.statRef === "Fangs of Agnar inflicts Bleeding",
+    );
+    expect(leech?.tag).toBe(FilterTag.Implicit);
+    expect(coldBleed?.hidden).toBeUndefined();
+    expect(coldBleed?.tag).toBe(FilterTag.Variant);
+    expect(fangsBleed?.hidden).toBeUndefined();
+    expect(fangsBleed?.tag).toBe(FilterTag.Variant);
+
+    // Keeper of the Arc: Has 3 Sockets, 100% reduced Curse Duration (max: -100 on trade), Verisium Infusion
+    const keeperV1 = parseClipboard(`Item Class: Helmets
+Rarity: Unique
+Keeper of the Arc
+Runemastered Spiritbone Crown
+--------
+Armour: 116
+Energy Shield: 32
+Runic Ward: 113
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Has 3 Sockets
+--------
+{ Unique Modifier }
++100 to maximum Mana`)._unsafeUnwrap();
+    const keeperV1Sockets = initUiModFilters(keeperV1, opts).find(
+      (f) => f.statRef === "Has 1 Socket",
+    );
+    expect(keeperV1Sockets?.hidden).toBeUndefined();
+    expect(keeperV1Sockets?.tag).toBe(FilterTag.Variant);
+    expect(keeperV1Sockets?.roll?.min).toBe(3);
+
+    const keeperV2 = parseClipboard(`Item Class: Helmets
+Rarity: Unique
+Keeper of the Arc
+Runemastered Spiritbone Crown
+--------
+Armour: 116
+Energy Shield: 32
+Runic Ward: 113
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+40(25-50)% increased Runic Ward Regeneration Rate
++250 Intelligence Requirement
+100% reduced Duration of Curses on you
+--------
+{ Unique Modifier }
++100 to maximum Mana`)._unsafeUnwrap();
+    const keeperV2ItemFilters = createFilters(keeperV2, opts);
+    const keeperV2Filters = initUiModFilters(keeperV2, opts);
+    const curseDur = keeperV2Filters.find(
+      (f) => f.statRef === "#% increased Duration of Curses on you",
+    );
+    expect(curseDur?.hidden).toBeUndefined();
+    expect(curseDur?.tag).toBe(FilterTag.Variant);
+    curseDur!.disabled = false;
+    const curseReq = createTradeRequest(
+      keeperV2ItemFilters,
+      keeperV2Filters,
+      keeperV2,
+    );
+    expect(curseReq.query.stats[0].filters).toContainEqual({
+      id: "implicit.stat_2920970371",
+      value: { max: -100 },
+      disabled: false,
+    });
+
+    const keeperV3 = parseClipboard(`Item Class: Helmets
+Rarity: Unique
+Keeper of the Arc
+Runemastered Spiritbone Crown
+--------
+Armour: 116
+Energy Shield: 32
+Runic Ward: 113
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Every 5 seconds, gain a Verisium Infusion
+--------
+{ Unique Modifier }
++100 to maximum Mana`)._unsafeUnwrap();
+    const verisium = initUiModFilters(keeperV3, opts).find(
+      (f) => f.statRef === "Every second, gain a Verisium Infusion",
+    );
+    expect(verisium?.hidden).toBeUndefined();
+    expect(verisium?.tag).toBe(FilterTag.Variant);
+
+    // Waistgate: Overflow is Variant & visible; Charm Slots & Stun Threshold stay Implicit
+    const waistgate = parseClipboard(`Item Class: Belts
+Rarity: Unique
+Waistgate
+Runemastered Heavy Belt
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Has 2(1-3) Charm Slots
+25(20-30)% increased Stun Threshold
+Runic Ward recovery can Overflow maximum Runic Ward
+--------
+{ Unique Modifier }
++50 to maximum Life`)._unsafeUnwrap();
+    const waistgateFilters = initUiModFilters(waistgate, opts);
+    expect(
+      waistgateFilters.find((f) => f.statRef === "Has # Charm Slot")?.tag,
+    ).toBe(FilterTag.Implicit);
+    expect(
+      waistgateFilters.find((f) => f.statRef === "#% increased Stun Threshold")
+        ?.tag,
+    ).toBe(FilterTag.Implicit);
+    const overflow = waistgateFilters.find(
+      (f) =>
+        f.statRef === "Runic Ward recovery can Overflow maximum Runic Ward",
+    );
+    expect(overflow?.hidden).toBeUndefined();
+    expect(overflow?.tag).toBe(FilterTag.Variant);
+
+    // Quill Rain: Runeforged Shortbow 50% additional Projectile when Forking
+    const quillRain = parseClipboard(`Item Class: Bows
+Rarity: Unique
+Quill Rain
+Runeforged Shortbow
+--------
+Physical Damage: 44-81
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.40
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Projectiles have 50% chance for an additional Projectile when Forking
+--------
+{ Unique Modifier }
+100% increased Attack Speed`)._unsafeUnwrap();
+    const fork = initUiModFilters(quillRain, opts).find(
+      (f) =>
+        f.statRef ===
+        "Projectiles have #% chance for an additional Projectile when Forking",
+    );
+    expect(fork?.hidden).toBeUndefined();
+    expect(fork?.tag).toBe(FilterTag.Variant);
+    expect(fork?.roll?.min).toBe(50);
+  });
+
+  it("unhides newly added single-outcome Runeforged constant implicits without auto-enabling them", () => {
+    const opts = createTestCreateOptions();
+
+    const leviathan = parseClipboard(`Item Class: Body Armours
+Rarity: Unique
+The Leviathan
+Runemastered Chieftain Cuirass
+--------
+Armour: 400
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
++20 to Spirit
+--------
+{ Unique Modifier }
++100 to maximum Life`)._unsafeUnwrap();
+    const spirit = initUiModFilters(leviathan, opts).find(
+      (f) => f.statRef === "# to Spirit",
+    );
+    expect(spirit?.hidden).toBeUndefined();
+    expect(spirit?.tag).toBe(FilterTag.Implicit);
+    expect(spirit?.disabled).toBe(true);
+    expect(spirit?.roll?.min).toBe(20);
+
+    const tidebreaker = parseClipboard(`Item Class: Two Hand Maces
+Rarity: Unique
+Tidebreaker
+Runeforged Pointed Maul
+--------
+Physical Damage: 80-120
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.15
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Strikes deal Splash Damage
+--------
+{ Unique Modifier }
++50 to Strength`)._unsafeUnwrap();
+    const splash = initUiModFilters(tidebreaker, opts).find(
+      (f) => f.statRef === "Strikes deal Splash Damage",
+    );
+    expect(splash?.hidden).toBeUndefined();
+    expect(splash?.tag).toBe(FilterTag.Implicit);
+    expect(splash?.disabled).toBe(true);
+
+    const wanderlust = parseClipboard(`Item Class: Boots
+Rarity: Unique
+Wanderlust
+Runemastered Wrapped Sandals
+--------
+Energy Shield: 30
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+5% increased Movement Speed
+--------
+{ Unique Modifier }
+20% increased Movement Speed`)._unsafeUnwrap();
+    const ms = initUiModFilters(wanderlust, opts).find(
+      (f) => f.statRef === "#% increased Movement Speed" && f.tag === FilterTag.Implicit,
+    );
+    expect(ms?.hidden).toBeUndefined();
+    expect(ms?.disabled).toBe(true);
+    expect(ms?.roll?.min).toBe(5);
+
+    // Unchanged innate base implicit stays hidden
+    const kaoms = parseClipboard(`Item Class: Body Armours
+Rarity: Unique
+Kaom's Heart
+Runeforged Conqueror Plate
+--------
+Armour: 500
+--------
+Item Level: 82
+--------
+{ Implicit Modifier }
+Intimidate enemies when they Hit you
+--------
+{ Unique Modifier }
++1000 to maximum Life`)._unsafeUnwrap();
+    const intimidate = initUiModFilters(kaoms, opts).find(
+      (f) => f.statRef === "Intimidate enemies when they Hit you",
+    );
+    expect(intimidate?.hidden).toBe("filters.hide_const_roll");
+  });
+
+  it("resolves missing non-unique Runeforged/Runemastered ITEM bases via prefix stripping", () => {
+    const cuirass = parseClipboard(`Item Class: Body Armours
+Rarity: Rare
+Doom Plate
+Runemastered Chieftain Cuirass
+--------
+Armour: 420
+Runic Ward: 110
+--------
+Requires: Level 70, 120 Str
+--------
+Item Level: 82
+--------
+{ Prefix Modifier "Resplendent" (Tier: 1) — Life }
++95(80-99) to maximum Life`)._unsafeUnwrap();
+    expect(cuirass.category).toBe(ItemCategory.BodyArmour);
+    expect(cuirass.runeforged).toBe("Runemastered");
+    expect(cuirass.info.refName).toBe("Runemastered Chieftain Cuirass");
+    expect(cuirass.info.tags).toContain("runeforged");
+
+    const crossbow = parseClipboard(`Item Class: Crossbows
+Rarity: Rare
+Pain Bolt
+Runeforged Piercing Crossbow
+--------
+Physical Damage: 60-110
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.50
+--------
+Requires: Level 65, 90 Str, 90 Dex
+--------
+Item Level: 80
+--------
+{ Prefix Modifier "Cruel" (Tier: 2) — Damage, Physical }
+120(110-134)% increased Physical Damage`)._unsafeUnwrap();
+    expect(crossbow.category).toBe(ItemCategory.Crossbow);
+    expect(crossbow.runeforged).toBe("Runeforged");
+    expect(crossbow.info.refName).toBe("Runeforged Piercing Crossbow");
+    expect(crossbow.info.tags).toContain("runeforged");
   });
 });

@@ -871,7 +871,10 @@ function buildUniquePlan(
         (f.tag === FilterTag.Enchant && !isAnointmentEnchant(f))),
   );
   const variantMods = stats.filter(
-    (f) => !f.hidden && f.tag === FilterTag.Variant,
+    (f) =>
+      !f.hidden &&
+      f.tag === FilterTag.Variant &&
+      f.statRef !== "# Intelligence Requirement",
   );
   const highLevelSkills = stats.filter(
     (f) =>
@@ -990,7 +993,7 @@ function buildUniquePlan(
         f.statRef.includes("Deflection") ||
         f.statRef.includes("starting point") ||
         f.roll == null;
-      enableUniqueStat(f, isTopMod ? 90 : 65);
+      enableUniqueStat(f, isRuneforged ? 96 : isTopMod ? 90 : 65);
     }
   }
 

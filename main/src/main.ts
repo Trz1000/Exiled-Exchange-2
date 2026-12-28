@@ -141,7 +141,7 @@ let tray: AppTray;
             tray.overlayKey = cfg.overlayKey;
             fileWriter.restart(cfg.libraryAlpha, cfg.libraryOutputPath);
             expeditionScanner.updateConfig(cfg.expedition);
-            stashScanner.updateConfig(cfg.stashCheck);
+            stashScanner.updateConfig(cfg.stashCheck, cfg.language);
           },
         );
         uIOhook.start();

@@ -17,6 +17,13 @@ import {
   hasHoverTooltip,
   rectToNormalizedRegion,
 } from "./stash-grid-detector";
+import {
+  ITEM_PREFIXES,
+  loadItemFootprintIndex,
+  scanOccupiedStashCells,
+  type ItemFootprintIndex,
+  type ProbeCellOutcome,
+} from "./stash-item-footprint";
 import { WinCursorWorker, type CursorPoint } from "./WinCursorWorker";
 
 const DEFAULT_HOVER_DELAY_MS = 45;
@@ -29,77 +36,6 @@ const CLIPBOARD_POLL_MS = 16;
 const CLIPBOARD_POLL_LIMIT_MS = 120;
 const MOUSE_YANK_THRESHOLD_PX = 90;
 
-const ITEM_PREFIXES = [
-  "Item Class: ",
-  "Rarity: ",
-  "Класс предмета: ",
-  "Редкость: ",
-  "Classe d'objet: ",
-  "Rareté: ",
-  "Gegenstandsklasse: ",
-  "Seltenheit: ",
-  "Classe do Item: ",
-  "Raridade: ",
-  "Clase de objeto: ",
-  "Rareza: ",
-  "ชนิดไอเทม: ",
-  "아이템 종류: ",
-  "아이템 희귀도: ",
-  "物品種類: ",
-  "稀有度: ",
-  "物品类别: ",
-  "アイテムクラス: ",
-  "レアリティ: ",
-];
-
-/**
- * Guaranteed minimum inventory footprints (col × row) derived from PoE 2 items.ndjson.
- * Only marks slots that every item in the class is guaranteed to occupy so neighboring
- * items are never skipped.
- */
-const MIN_ITEM_FOOTPRINTS: Record<string, [number, number]> = {
-  "Body Armours": [2, 3],
-  Helmets: [2, 2],
-  Gloves: [2, 2],
-  Boots: [2, 2],
-  Bucklers: [2, 2],
-  Shields: [2, 3],
-  Foci: [2, 3],
-  Quivers: [2, 3],
-  Belts: [2, 1],
-  "Two Hand Swords": [2, 4],
-  "Two Hand Axes": [2, 4],
-  "Two Hand Maces": [2, 4],
-  Bows: [2, 4],
-  Crossbows: [2, 4],
-  Warstaves: [2, 4],
-  Quarterstaves: [2, 4],
-  Staves: [1, 4],
-  Spears: [1, 4],
-  "One Hand Swords": [2, 3],
-  "One Hand Axes": [2, 3],
-  "One Hand Maces": [2, 3],
-  Flails: [2, 3],
-  Sceptres: [2, 3],
-  Daggers: [1, 3],
-  Wands: [1, 3],
-  Talismans: [2, 2],
-  "Trap Tools": [2, 2],
-  "Life Flasks": [1, 2],
-  "Mana Flasks": [1, 2],
-};
-
-/**
- * Variable-size multi-cell classes whose guaranteed minimum footprint in `MIN_ITEM_FOOTPRINTS`
- * is smaller than their possible max footprint. Only these classes check duplicate clipboard
- * text inside their max footprint rectangle so adjacent identical 1x1 items are never dropped.
- */
-const VARIABLE_MULTICELL_MAX: Record<string, [number, number]> = {
-  Wands: [2, 3],
-  Shields: [2, 4],
-  Relics: [4, 4],
-};
-
 export class StashScanner {
   private readonly cursor: WinCursorWorker;
   private config: StashCheckHostConfig = {
@@ -107,6 +43,8 @@ export class StashScanner {
     hoverDelayMs: DEFAULT_HOVER_DELAY_MS,
     customRegion: null,
   };
+  private language = "en";
+  private footprintIndex: ItemFootprintIndex | null = null;
   private scanning = false;
   private cancelRequested = false;
 
@@ -127,7 +65,7 @@ export class StashScanner {
     });
   }
 
-  updateConfig(cfg: StashCheckHostConfig | undefined): void {
+  updateConfig(cfg: StashCheckHostConfig | undefined, language?: string): void {
     const rawDelay = cfg?.hoverDelayMs;
     const safeDelay =
       typeof rawDelay === "number" && Number.isFinite(rawDelay)
@@ -156,6 +94,12 @@ export class StashScanner {
       hoverDelayMs: safeDelay,
       customRegion: safeRegion,
     };
+
+    const nextLang = language?.trim() || "en";
+    if (nextLang !== this.language || !this.footprintIndex) {
+      this.language = nextLang;
+      this.footprintIndex = loadItemFootprintIndex(this.language);
+    }
   }
 
   dispose(): void {
@@ -314,24 +258,12 @@ export class StashScanner {
 
       const cellW = rect.width / gridSize;
       const cellH = rect.height / gridSize;
-      const visited = new Set<string>();
-      const claimedCells = new Set<string>();
-      const confirmedEmpty = new Set<string>();
-      const seenMultiCell = new Map<string, { col: number; row: number }>();
       let lastExpectedCursor: CursorPoint | null = { x: neutralX, y: neutralY };
-      let consecutiveEmptyCopies = 0;
-      let scanned = 0;
-
-      type ProbeOutcome =
-        | { status: "cancelled" }
-        | { status: "empty" }
-        | { status: "copy-failed" }
-        | { status: "item"; text: string };
 
       const probeCell = async (
         col: number,
         row: number,
-      ): Promise<ProbeOutcome> => {
+      ): Promise<ProbeCellOutcome> => {
         if (this.cancelRequested || !this.poeWindow.isActive) {
           this.cancelRequested = true;
           cancelReason ??= "Snapshot cancelled";
@@ -417,157 +349,26 @@ export class StashScanner {
         return { status: "item", text: copied };
       };
 
-      for (const cell of occupied) {
-        const key = `${cell.col},${cell.row}`;
-        if (visited.has(key) || claimedCells.has(key)) {
-          scanned++;
-          continue;
-        }
+      if (!this.footprintIndex) {
+        this.footprintIndex = loadItemFootprintIndex(this.language);
+      }
 
-        const res = await probeCell(cell.col, cell.row);
-        if (res.status === "cancelled") {
-          break;
-        }
+      const scanRes = await scanOccupiedStashCells({
+        occupied,
+        gridSize,
+        probeCell,
+        footprintIndex: this.footprintIndex,
+        onProgress: (progress) => this.emitProgress(progress),
+        isCancelled: () => this.cancelRequested,
+        maxConsecutiveEmptyCopies: MAX_CONSECUTIVE_EMPTY_COPIES,
+      });
 
-        visited.add(key);
-        scanned++;
-
-        if (res.status === "empty") {
-          confirmedEmpty.add(key);
-          this.emitProgress({
-            phase: "scanning",
-            scanned,
-            total: occupied.length,
-            found: items.length,
-          });
-          continue;
-        }
-
-        if (res.status === "copy-failed") {
-          consecutiveEmptyCopies++;
-          if (consecutiveEmptyCopies >= MAX_CONSECUTIVE_EMPTY_COPIES) {
-            this.cancelRequested = true;
-            cancelReason =
-              "Snapshot aborted: Ctrl+C did not copy hovered item text (check PoE 2 focus/keybinds)";
-            break;
-          }
-          this.emitProgress({
-            phase: "scanning",
-            scanned,
-            total: occupied.length,
-            found: items.length,
-          });
-          continue;
-        }
-
-        consecutiveEmptyCopies = 0;
-        const text = res.text;
-        const itemClass = extractItemClass(text);
-        const minFp =
-          itemClass && itemClass in MIN_ITEM_FOOTPRINTS
-            ? MIN_ITEM_FOOTPRINTS[itemClass]
-            : null;
-        const maxFp =
-          itemClass && itemClass in VARIABLE_MULTICELL_MAX
-            ? VARIABLE_MULTICELL_MAX[itemClass]
-            : minFp;
-
-        // Anchor true top-left corner for multi-cell items in case a dim corner cell
-        // (e.g. diagonal bow top-left) was not visited first, preventing shifted/cascading boxes.
-        let topCol = cell.col;
-        let topRow = cell.row;
-        if (maxFp && (maxFp[0] > 1 || maxFp[1] > 1)) {
-          while (topCol > 0 && cell.col - topCol < maxFp[0] - 1) {
-            const leftKey = `${topCol - 1},${topRow}`;
-            if (claimedCells.has(leftKey) || confirmedEmpty.has(leftKey)) {
-              break;
-            }
-            const leftRes = await probeCell(topCol - 1, topRow);
-            if (leftRes.status === "cancelled") break;
-            if (leftRes.status === "empty") {
-              confirmedEmpty.add(leftKey);
-              visited.add(leftKey);
-              break;
-            }
-            if (leftRes.status === "item" && leftRes.text === text) {
-              topCol--;
-              continue;
-            }
-            break;
-          }
-
-          while (
-            !this.cancelRequested &&
-            topRow > 0 &&
-            cell.row - topRow < maxFp[1] - 1
-          ) {
-            const upKey = `${topCol},${topRow - 1}`;
-            if (claimedCells.has(upKey) || confirmedEmpty.has(upKey)) {
-              break;
-            }
-            const upRes = await probeCell(topCol, topRow - 1);
-            if (upRes.status === "cancelled") break;
-            if (upRes.status === "empty") {
-              confirmedEmpty.add(upKey);
-              visited.add(upKey);
-              break;
-            }
-            if (upRes.status === "item" && upRes.text === text) {
-              topRow--;
-              continue;
-            }
-            break;
-          }
-
-          if (this.cancelRequested) {
-            break;
-          }
-        }
-
-        let isDuplicate = claimedCells.has(`${topCol},${topRow}`);
-        if (!isDuplicate && itemClass && itemClass in VARIABLE_MULTICELL_MAX) {
-          const [maxW, maxH] = VARIABLE_MULTICELL_MAX[itemClass];
-          const prev = seenMultiCell.get(text);
-          if (
-            prev &&
-            topCol >= prev.col &&
-            topCol < prev.col + maxW &&
-            topRow >= prev.row &&
-            topRow < prev.row + maxH
-          ) {
-            isDuplicate = true;
-          } else {
-            seenMultiCell.set(text, { col: topCol, row: topRow });
-          }
-        }
-
-        claimedCells.add(key);
-        if (!isDuplicate) {
-          items.push({
-            col: topCol,
-            row: topRow,
-            clipboard: text,
-          });
-          if (minFp) {
-            const [minW, minH] = minFp;
-            for (let dy = 0; dy < minH; dy++) {
-              for (let dx = 0; dx < minW; dx++) {
-                if (topCol + dx < gridSize && topRow + dy < gridSize) {
-                  const k = `${topCol + dx},${topRow + dy}`;
-                  visited.add(k);
-                  claimedCells.add(k);
-                }
-              }
-            }
-          }
-        }
-
-        this.emitProgress({
-          phase: "scanning",
-          scanned,
-          total: occupied.length,
-          found: items.length,
-        });
+      items.push(...scanRes.items);
+      if (scanRes.cancelled) {
+        this.cancelRequested = true;
+      }
+      if (scanRes.abortReason) {
+        cancelReason = scanRes.abortReason;
       }
 
       this.emitResult({
@@ -646,11 +447,6 @@ async function pollClipboardForItem(): Promise<string | null> {
 
 function isPoeItemText(text: string): boolean {
   return ITEM_PREFIXES.some((prefix) => text.startsWith(prefix));
-}
-
-function extractItemClass(text: string): string | null {
-  const m = text.match(/^Item Class:\s*(.+)$/m);
-  return m ? m[1].trim() : null;
 }
 
 function sleep(ms: number): Promise<void> {

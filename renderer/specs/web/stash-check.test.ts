@@ -30,6 +30,11 @@ import {
   detectStashGridSize,
   hasHoverTooltip,
 } from "../../../main/src/stash-check/stash-grid-detector";
+import {
+  loadItemFootprintIndex,
+  resolveClipboardItemFootprint,
+  scanOccupiedStashCells,
+} from "../../../main/src/stash-check/stash-item-footprint";
 
 vi.mock("@/web/overlay/widget-registry.js", () => ({
   registry: {
@@ -1762,5 +1767,343 @@ describe("stash multi-tab queue", () => {
     expect(h.store.items.value[1].status).toBe("priced");
     expect(h.store.items.value[1].chaosPrice).toBeCloseTo(19, 5);
     expect(h.store.isProcessing.value).toBe(false);
+  });
+
+  it("deduplicates overlapping sub-cell duplicates of a 2x4 Svalinn while keeping distinct Svalinns", () => {
+    const h = createTestHarness();
+    const svalinnA = `Item Class: Tower Shields
+Rarity: Unique
+Svalinn
+Crucible Tower Shield
+--------
+Quality: +20% (augmented)
+Armour: 150 (augmented)
+--------
+Item Level: 82
+--------
++10% to Block chance`;
+    const svalinnB = `Item Class: Tower Shields
+Rarity: Unique
+Svalinn
+Crucible Tower Shield
+--------
+Item Level: 81
+--------
++12% to Block chance`;
+
+    const tab = h.store.ingestSnapshot(
+      makeSnapshot([
+        { col: 0, row: 0, clipboard: svalinnA },
+        { col: 1, row: 0, clipboard: svalinnA },
+        { col: 0, row: 3, clipboard: svalinnA },
+        { col: 1, row: 3, clipboard: svalinnA },
+        { col: 0, row: 4, clipboard: svalinnB },
+        { col: 4, row: 0, clipboard: svalinnA },
+      ]),
+    );
+
+    expect(tab.items).toHaveLength(3);
+    expect(tab.items.map((it) => [it.col, it.row, it.w, it.h])).toEqual([
+      [0, 0, 2, 4],
+      [0, 4, 2, 4],
+      [4, 0, 2, 4],
+    ]);
+  });
+});
+
+describe("stash item footprint resolution and scanning", () => {
+  const index = loadItemFootprintIndex("en");
+
+  it("resolves PoE 2 split shield classes, CANNOT_USE_ITEM headers, magic wands, relics, and ores", () => {
+    expect(index).not.toBeNull();
+
+    const svalinn = `Item Class: Tower Shields
+Rarity: Unique
+Svalinn
+Crucible Tower Shield
+--------
+Item Level: 82`;
+    expect(resolveClipboardItemFootprint(svalinn, index)).toEqual({
+      minW: 2,
+      minH: 4,
+      maxW: 2,
+      maxH: 4,
+    });
+    expect(resolveClipboardItemFootprint(svalinn, null)).toEqual({
+      minW: 2,
+      minH: 4,
+      maxW: 2,
+      maxH: 4,
+    });
+
+    const targe = `Item Class: Targes
+Rarity: Rare
+Storm Guard
+Aureate Targe
+--------
+Item Level: 80`;
+    expect(resolveClipboardItemFootprint(targe, index)).toEqual({
+      minW: 2,
+      minH: 3,
+      maxW: 2,
+      maxH: 3,
+    });
+
+    const crestShield = `Item Class: Crest Shields
+Rarity: Rare
+Iron Ward
+Blazon Crest Shield
+--------
+Item Level: 80`;
+    expect(resolveClipboardItemFootprint(crestShield, index)).toEqual({
+      minW: 2,
+      minH: 3,
+      maxW: 2,
+      maxH: 3,
+    });
+
+    const redTwoHandSword = `Item Class: Two Hand Swords
+Rarity: Unique
+You cannot use this item. Its stats will be ignored
+--------
+Edge of Confluence
+Arced Blade
+--------
+Item Level: 82`;
+    expect(resolveClipboardItemFootprint(redTwoHandSword, index)).toEqual({
+      minW: 2,
+      minH: 4,
+      maxW: 2,
+      maxH: 4,
+    });
+
+    const magicRunicFork = `Item Class: Wands
+Rarity: Magic
+Runic Fork of Skill
+--------
+Item Level: 82`;
+    expect(resolveClipboardItemFootprint(magicRunicFork, index)).toEqual({
+      minW: 2,
+      minH: 3,
+      maxW: 2,
+      maxH: 3,
+    });
+
+    const magicSiphoningWand = `Item Class: Wands
+Rarity: Magic
+Siphoning Wand of Skill
+--------
+Item Level: 82`;
+    expect(resolveClipboardItemFootprint(magicSiphoningWand, index)).toEqual({
+      minW: 1,
+      minH: 3,
+      maxW: 1,
+      maxH: 3,
+    });
+
+    const incenseRelic = `Item Class: Relics
+Rarity: Normal
+Incense Relic
+--------
+Item Level: 80`;
+    expect(resolveClipboardItemFootprint(incenseRelic, index)).toEqual({
+      minW: 4,
+      minH: 1,
+      maxW: 4,
+      maxH: 1,
+    });
+
+    const starlitOre = `Item Class: Stackable Currency
+Rarity: Currency
+Revered Starlit Ore
+--------
+Stack Size: 1/1`;
+    expect(resolveClipboardItemFootprint(starlitOre, index)).toEqual({
+      minW: 2,
+      minH: 4,
+      maxW: 2,
+      maxH: 4,
+    });
+  });
+
+  it("scans the 8-item SV tab layout (5 Svalinns + 3 red Two Hand Swords) into 8 entries with 8 probes", async () => {
+    const placements = [
+      {
+        col: 0,
+        row: 0,
+        w: 2,
+        h: 4,
+        text: `Item Class: Tower Shields\nRarity: Unique\nSvalinn\nCrucible Tower Shield\n--------\nItem Level: 82\n--------\n#1`,
+      },
+      {
+        col: 0,
+        row: 4,
+        w: 2,
+        h: 4,
+        text: `Item Class: Tower Shields\nRarity: Unique\nSvalinn\nCrucible Tower Shield\n--------\nItem Level: 82\n--------\n#2`,
+      },
+      {
+        col: 4,
+        row: 0,
+        w: 2,
+        h: 4,
+        text: `Item Class: Tower Shields\nRarity: Unique\nSvalinn\nCrucible Tower Shield\n--------\nItem Level: 82\n--------\n#3`,
+      },
+      {
+        col: 10,
+        row: 0,
+        w: 2,
+        h: 4,
+        text: `Item Class: Tower Shields\nRarity: Unique\nSvalinn\nCrucible Tower Shield\n--------\nItem Level: 82\n--------\n#4`,
+      },
+      {
+        col: 10,
+        row: 4,
+        w: 2,
+        h: 4,
+        text: `Item Class: Tower Shields\nRarity: Unique\nSvalinn\nCrucible Tower Shield\n--------\nItem Level: 82\n--------\n#5`,
+      },
+      {
+        col: 0,
+        row: 8,
+        w: 2,
+        h: 4,
+        text: `Item Class: Two Hand Swords\nRarity: Unique\nYou cannot use this item. Its stats will be ignored\n--------\nEdge of Confluence\nArced Blade\n--------\n#6`,
+      },
+      {
+        col: 4,
+        row: 8,
+        w: 2,
+        h: 4,
+        text: `Item Class: Two Hand Swords\nRarity: Unique\nYou cannot use this item. Its stats will be ignored\n--------\nEdge of Confluence\nArced Blade\n--------\n#7`,
+      },
+      {
+        col: 6,
+        row: 8,
+        w: 2,
+        h: 4,
+        text: `Item Class: Two Hand Swords\nRarity: Unique\nYou cannot use this item. Its stats will be ignored\n--------\nEdge of Confluence\nArced Blade\n--------\n#8`,
+      },
+    ];
+
+    const grid = new Map<string, string>();
+    const occupied: Array<{ col: number; row: number }> = [];
+    for (const p of placements) {
+      for (let dy = 0; dy < p.h; dy++) {
+        for (let dx = 0; dx < p.w; dx++) {
+          grid.set(`${p.col + dx},${p.row + dy}`, p.text);
+        }
+      }
+    }
+    for (let row = 0; row < 12; row++) {
+      for (let col = 0; col < 12; col++) {
+        if (grid.has(`${col},${row}`)) occupied.push({ col, row });
+      }
+    }
+    expect(occupied).toHaveLength(64);
+
+    const probed: string[] = [];
+    const res = await scanOccupiedStashCells({
+      occupied,
+      gridSize: 12,
+      footprintIndex: index,
+      probeCell: async (col, row) => {
+        probed.push(`${col},${row}`);
+        const text = grid.get(`${col},${row}`);
+        return text ? { status: "item", text } : { status: "empty" };
+      },
+    });
+
+    expect(res.cancelled).toBe(false);
+    expect(res.items).toHaveLength(8);
+    expect(res.items.map((it) => [it.col, it.row])).toEqual([
+      [0, 0],
+      [4, 0],
+      [10, 0],
+      [0, 4],
+      [10, 4],
+      [0, 8],
+      [4, 8],
+      [6, 8],
+    ]);
+    const occupiedSet = new Set(occupied.map((c) => `${c.col},${c.row}`));
+    expect(probed.filter((k) => occupiedSet.has(k))).toEqual([
+      "0,0",
+      "4,0",
+      "10,0",
+      "0,4",
+      "10,4",
+      "0,8",
+      "4,8",
+      "6,8",
+    ]);
+  });
+
+  it("handles two identical variable-footprint items in the same row and two adjacent identical 1x3 wands", async () => {
+    const unknownShield = `Item Class: Shields\nRarity: Rare\nIdentical Mystery Shield\nMystery Base\n--------\nItem Level: 80`;
+    const shieldGrid = new Map<string, string>();
+    for (const originCol of [0, 2]) {
+      for (let dy = 0; dy < 4; dy++) {
+        for (let dx = 0; dx < 2; dx++) {
+          shieldGrid.set(`${originCol + dx},${dy}`, unknownShield);
+        }
+      }
+    }
+    const shieldOccupied: Array<{ col: number; row: number }> = [];
+    for (let row = 0; row < 12; row++) {
+      for (let col = 0; col < 12; col++) {
+        if (shieldGrid.has(`${col},${row}`)) {
+          shieldOccupied.push({ col, row });
+        }
+      }
+    }
+    const shieldProbes: string[] = [];
+    const shieldRes = await scanOccupiedStashCells({
+      occupied: shieldOccupied,
+      gridSize: 12,
+      footprintIndex: index,
+      probeCell: async (col, row) => {
+        shieldProbes.push(`${col},${row}`);
+        const text = shieldGrid.get(`${col},${row}`);
+        return text ? { status: "item", text } : { status: "empty" };
+      },
+    });
+    expect(shieldRes.items).toHaveLength(2);
+    expect(shieldRes.items.map((it) => [it.col, it.row])).toEqual([
+      [0, 0],
+      [2, 0],
+    ]);
+    // Full width along extra row 3 should be claimed on first duplicate match (only 4 probes total: (0,0), (2,0), (0,3), (2,3))
+    expect(shieldProbes).toEqual(["0,0", "2,0", "0,3", "2,3"]);
+
+    const wand = `Item Class: Wands\nRarity: Rare\nMirrored Wand\nSiphoning Wand\n--------\nItem Level: 80`;
+    const wandGrid = new Map<string, string>();
+    for (const originCol of [0, 1]) {
+      for (let dy = 0; dy < 3; dy++) {
+        wandGrid.set(`${originCol},${dy}`, wand);
+      }
+    }
+    const wandOccupied: Array<{ col: number; row: number }> = [];
+    for (let row = 0; row < 12; row++) {
+      for (let col = 0; col < 12; col++) {
+        if (wandGrid.has(`${col},${row}`)) {
+          wandOccupied.push({ col, row });
+        }
+      }
+    }
+    const wandRes = await scanOccupiedStashCells({
+      occupied: wandOccupied,
+      gridSize: 12,
+      footprintIndex: index,
+      probeCell: async (col, row) => {
+        const text = wandGrid.get(`${col},${row}`);
+        return text ? { status: "item", text } : { status: "empty" };
+      },
+    });
+    expect(wandRes.items).toHaveLength(2);
+    expect(wandRes.items.map((it) => [it.col, it.row])).toEqual([
+      [0, 0],
+      [1, 0],
+    ]);
   });
 });

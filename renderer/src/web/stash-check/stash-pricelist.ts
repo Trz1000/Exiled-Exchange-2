@@ -652,6 +652,24 @@ export function createStashPriceCheckStore(
       }
 
       const parsed = parsedRes.value;
+      const w = parsed.info.w ?? 1;
+      const h = parsed.info.h ?? 1;
+      // Defense-in-depth: collapse overlapping sub-cell duplicates of the same multi-cell item.
+      if (
+        (w > 1 || h > 1) &&
+        evaluated.some(
+          (prev) =>
+            (prev.w > 1 || prev.h > 1) &&
+            prev.clipboard === raw.clipboard &&
+            raw.col >= prev.col &&
+            raw.col < prev.col + prev.w &&
+            raw.row >= prev.row &&
+            raw.row < prev.row + prev.h,
+        )
+      ) {
+        continue;
+      }
+
       const plan = buildSmartStashPlan(parsed, {
         league,
         listingType,
@@ -664,8 +682,8 @@ export function createStashPriceCheckStore(
         id: itemId,
         col: raw.col,
         row: raw.row,
-        w: parsed.info.w ?? 1,
-        h: parsed.info.h ?? 1,
+        w,
+        h,
         clipboard: raw.clipboard,
         parsed,
         name: parsed.info.name,
